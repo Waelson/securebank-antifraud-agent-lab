@@ -1,0 +1,85 @@
+openapi: 3.1.0
+info:
+  title: Motor antifraude (SecureBank)
+  version: 1.0.0
+  description: |
+    Contrato final do POST /fraud/evaluate. Na fase 1 o motor é provisório (regras rígidas
+    e um score por regras); na fase 2 o XGBoost entra atrás do mesmo contrato. O core corta
+    a chamada em 150 ms e assume NOT_EVALUATED. Token com aud=api-fraude.
+servers:
+  - url: http://antifraude:8080
+security:
+  - bearer: []
+paths:
+  /fraud/evaluate:
+    post:
+      operationId: evaluate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EvaluateRequest" }
+      responses:
+        "200":
+          description: Avaliação
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EvaluateResponse" }
+        "400": { description: Requisição inválida }
+        "401": { description: Sem token válido }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    EvaluateRequest:
+      type: object
+      required: [transfer_id, customer_id, account_id, segment, amount_cents, destination, requested_at]
+      properties:
+        transfer_id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        account_id: { type: string, format: uuid }
+        segment: { type: string, enum: [varejo, alta_renda, pj] }
+        amount_cents: { type: integer, minimum: 1 }
+        account_created_at: { type: string, format: date-time }
+        destination:
+          type: object
+          required: [pix_key]
+          properties:
+            pix_key: { type: string }
+            key_type: { type: string }
+            ispb: { type: string }
+            holder_type: { type: string, enum: [pf, pj] }
+            key_created_at: { type: [string, "null"], format: date-time }
+            flagged: { type: boolean, description: Marcação MED/DICT simulada }
+        device:
+          type: object
+          properties:
+            id: { type: [string, "null"] }
+        geo:
+          type: [object, "null"]
+          properties:
+            lat: { type: number }
+            lon: { type: number }
+        requested_at: { type: string, format: date-time }
+        simulation_run_id: { type: [string, "null"] }
+    EvaluateResponse:
+      type: object
+      required: [transfer_id, score, decision, reasons, rules_hit, model_version, policy_version, latency_ms]
+      properties:
+        transfer_id: { type: string, format: uuid }
+        score: { type: number, minimum: 0, maximum: 1 }
+        decision: { type: string, enum: [APPROVED, APPROVED_FLAGGED, STEP_UP, BLOCKED] }
+        reasons:
+          type: array
+          description: 3 a 5 principais motivos (SHAP a partir da fase 2)
+          items:
+            type: object
+            required: [feature, contribution]
+            properties:
+              feature: { type: string }
+              value: { type: [number, string, boolean, "null"] }
+              contribution: { type: number }
+        rules_hit: { type: array, items: { type: string } }
+        model_version: { type: string }
+        policy_version: { type: string }
+        latency_ms: { type: number }

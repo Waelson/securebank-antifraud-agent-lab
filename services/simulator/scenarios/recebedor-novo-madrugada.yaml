@@ -1,0 +1,15 @@
+id: recebedor-novo-madrugada
+name: Recebedor novo de madrugada
+description: >
+  Um PIX acima do habitual, de madrugada, para uma chave que o cliente nunca pagou e que
+  foi criada há poucos dias.
+label: fraud
+typology: recebedor_novo_madrugada
+step_up_response: deny
+steps:
+  - repeat: 1
+    payer: { select: instance, pool: any }
+    payee: mule
+    amount: { avg_factor_min: 3, avg_factor_max: 8 }
+    hour: night
+    interval: { min_s: 0, max_s: 0 }

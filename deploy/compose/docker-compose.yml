@@ -152,6 +152,9 @@ services:
       VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       KC_SECRET_LAB_SMOKE: ${KC_SECRET_LAB_SMOKE}
+      KC_SECRET_CORE: ${KC_SECRET_CORE}
+      KC_SECRET_SIMULADOR: ${KC_SECRET_SIMULADOR}
+      KC_SECRET_BFF_SIMULADOR: ${KC_SECRET_BFF_SIMULADOR}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - vault-approle:/approle
@@ -193,7 +196,7 @@ services:
     volumes:
       - ../keycloak/realm-securebank.json:/opt/keycloak/data/import/realm-securebank.json:ro
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"   # só o próprio Mac alcança (antes 0.0.0.0)
     networks:
       borda: {}
       dados: {}
@@ -221,6 +224,37 @@ services:
     networks: [dados]
     restart: "no"
 
+  # Aplica o realm-securebank.json num Keycloak que já tinha o realm (o --import-realm
+  # só importa da primeira vez). Clients e service accounts voltam a ser os do arquivo;
+  # usuários humanos e papéis existentes não mudam.
+  keycloak-sync:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/tools/cmd/realm-sync }
+    image: securebank/realm-sync:dev
+    depends_on:
+      keycloak: { condition: service_healthy }
+    environment:
+      KEYCLOAK_URL: http://keycloak.localhost:8080
+      KEYCLOAK_ADMIN_USER: ${KEYCLOAK_ADMIN_USER:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_TEST_USER_PASSWORD: ${KC_TEST_USER_PASSWORD}
+      KC_SECRET_BFF_ANALISE: ${KC_SECRET_BFF_ANALISE}
+      KC_SECRET_BFF_SIMULADOR: ${KC_SECRET_BFF_SIMULADOR}
+      KC_SECRET_BFF_RAG: ${KC_SECRET_BFF_RAG}
+      KC_SECRET_CORE: ${KC_SECRET_CORE}
+      KC_SECRET_SIMULADOR: ${KC_SECRET_SIMULADOR}
+      KC_SECRET_SERVICO_MED: ${KC_SECRET_SERVICO_MED}
+      KC_SECRET_RAG_INGESTAO: ${KC_SECRET_RAG_INGESTAO}
+      KC_SECRET_AUDITORIA: ${KC_SECRET_AUDITORIA}
+      KC_SECRET_AGENTE_INVESTIGADOR: ${KC_SECRET_AGENTE_INVESTIGADOR}
+      KC_SECRET_AGENTE_ASSISTENTE: ${KC_SECRET_AGENTE_ASSISTENTE}
+      KC_SECRET_LAB_SMOKE: ${KC_SECRET_LAB_SMOKE}
+    volumes:
+      - ../keycloak/realm-securebank.json:/realm/realm-securebank.json:ro
+    networks: [plataforma]
+    restart: "no"
+
   audit-migrate:
     build:
       <<: *go-build
@@ -240,6 +274,45 @@ services:
     networks: [plataforma, dados]
     restart: "no"
 
+  core-migrate:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/core }
+    image: securebank/core:dev
+    command: ["migrate"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully }
+    environment:
+      VAULT_ADDR: http://vault:8200
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: core-migrate }
+    networks: [plataforma, dados]
+    restart: "no"
+
+  simulator-migrate:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/simulator }
+    image: securebank/simulator:dev
+    command: ["migrate"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully }
+    environment:
+      VAULT_ADDR: http://vault:8200
+      LAB_MODE: "true"
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: simulator-migrate }
+    networks: [plataforma, dados]
+    restart: "no"
+
   # ---------------------------------------------------------------- serviços de negócio
   audit:
     image: securebank/audit:dev
@@ -248,7 +321,7 @@ services:
       audit-migrate: { condition: service_completed_successfully }
       contracts-init: { condition: service_completed_successfully }
       vault-init: { condition: service_completed_successfully, restart: true }
-      keycloak: { condition: service_healthy }
+      keycloak-sync: { condition: service_completed_successfully }
       otel-collector: { condition: service_started }
     environment:
       <<: *otel-env
@@ -257,6 +330,8 @@ services:
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
       OIDC_AUDIENCE: api-auditoria
       AUDIT_VERIFY_INTERVAL: 1m
+      AUDIT_TOPICS_REGEX: ^(platform|pix|fraud|case|med|agent|simulation)\..+
+      GOMEMLIMIT: 100MiB
     volumes:
       - type: volume
         source: vault-approle
@@ -266,6 +341,168 @@ services:
     ports:
       - "127.0.0.1:8090:8080"   # só para inspeção no laboratório; o caminho normal é pelos BFFs
     networks: [app, dados, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Fase 1. Limites de memória pensados para caber nos ~3 GB que sobram no Docker do Mac;
+  # GOMEMLIMIT faz o coletor do Go trabalhar antes de bater no limite do container.
+  antifraude:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/fraud }
+    image: securebank/fraud:dev
+    command: ["serve"]
+    depends_on:
+      contracts-init: { condition: service_completed_successfully }
+      keycloak-sync: { condition: service_completed_successfully }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: antifraude
+      KAFKA_BROKERS: kafka:9092
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      GOMEMLIMIT: 80MiB
+    mem_limit: 128m
+    networks: [app, dados, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  spi:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/spi }
+    image: securebank/spi:dev
+    command: ["serve"]
+    depends_on:
+      keycloak-sync: { condition: service_completed_successfully }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: spi
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      GOMEMLIMIT: 48MiB
+    mem_limit: 96m
+    networks: [app, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  core:
+    image: securebank/core:dev
+    command: ["serve"]
+    depends_on:
+      core-migrate: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      antifraude: { condition: service_started }
+      spi: { condition: service_started }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: core
+      VAULT_ADDR: http://vault:8200
+      KAFKA_BROKERS: kafka:9092
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      FRAUD_URL: http://antifraude:8080
+      FRAUD_TIMEOUT: 150ms
+      SPI_URL: http://spi:8080
+      LAB_MODE: "true"          # aceita simulated_at e /lab/* dos clients do laboratório
+      GOMEMLIMIT: 100MiB
+    mem_limit: 160m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: core }
+    ports:
+      - "127.0.0.1:8091:8080"   # inspeção no laboratório (exige token com audience api-core)
+    networks: [app, dados, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  simulador:
+    image: securebank/simulator:dev
+    command: ["serve"]
+    depends_on:
+      simulator-migrate: { condition: service_completed_successfully }
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      core: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: simulador
+      VAULT_ADDR: http://vault:8200
+      KAFKA_BROKERS: kafka:9092
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      CORE_URL: http://core:8080
+      JAEGER_PUBLIC_URL: http://localhost:16686
+      LAB_MODE: "true"
+      GOMEMLIMIT: 100MiB
+    mem_limit: 160m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: simulator }
+    networks: [app, dados, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  bff-simulador:
+    build:
+      context: ../..
+      dockerfile: services/bff/Dockerfile
+      args: { UI: simulador }
+    image: securebank/bff-simulador:dev
+    command: ["serve"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      simulador: { condition: service_started }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: bff-simulador
+      VAULT_ADDR: http://vault:8200
+      VAULT_KEYCLOAK_SECRET: bff-simulador/keycloak
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      PUBLIC_URL: http://localhost:5174
+      UPSTREAM_URL: http://simulador:8080
+      REQUIRED_ROLE: operador_simulacao
+      GOMEMLIMIT: 48MiB
+    mem_limit: 96m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: bff-simulador }
+    ports:
+      - "127.0.0.1:5174:8080"   # UI do simulador: http://localhost:5174
+    networks: [borda, plataforma, app, observabilidade]
     healthcheck:
       test: ["CMD", "/app", "healthcheck"]
       interval: 5s
@@ -285,8 +522,14 @@ services:
 
   jaeger:
     image: jaegertracing/jaeger:2.23.0
+    command: ["--config=/etc/jaeger/config.yaml"]
+    environment:
+      JAEGER_MAX_TRACES: "4000"   # memória limitada (ver deploy/jaeger/config.yaml)
+    volumes:
+      - ../jaeger/config.yaml:/etc/jaeger/config.yaml:ro
+    mem_limit: 512m
     ports:
-      - "16686:16686"   # UI: http://localhost:16686/trace/{trace_id}
+      - "127.0.0.1:16686:16686"   # UI: http://localhost:16686/trace/{trace_id}
     networks: [observabilidade, borda]
 
   prometheus:
@@ -310,7 +553,7 @@ services:
       - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on: [prometheus, jaeger]
     networks: [observabilidade, borda]
 
@@ -326,6 +569,8 @@ services:
       VAULT_ADDR: http://vault:8200
       KAFKA_BROKERS: kafka:9092
       AUDIT_URL: http://audit:8080
+      CORE_URL: http://core:8080
+      SIMULATOR_URL: http://simulador:8080
       JAEGER_URL: http://jaeger:16686
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
     volumes:

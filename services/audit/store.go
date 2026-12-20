@@ -169,6 +169,25 @@ type Filter struct {
 	Limit                                              int
 }
 
+// Count conta os registros que atendem ao filtro (AfterSeq e Limit são ignorados).
+func (s *Store) Count(ctx context.Context, f Filter) (int64, error) {
+	where, args := []string{"true"}, []any{}
+	add := func(col, val string) {
+		if val != "" {
+			args = append(args, val)
+			where = append(where, fmt.Sprintf("%s = $%d", col, len(args)))
+		}
+	}
+	add("trace_id", f.TraceID)
+	add("case_id", f.CaseID)
+	add("actor_id", f.Actor)
+	add("event_type", f.EventType)
+	add("simulation_run_id", f.SimulationRunID)
+	var n int64
+	err := s.db.QueryRow(ctx, "SELECT count(*) FROM audit_records WHERE "+strings.Join(where, " AND "), args...).Scan(&n)
+	return n, err
+}
+
 // Query lista registros em ordem de seq.
 func (s *Store) Query(ctx context.Context, f Filter) ([]*Record, error) {
 	where := []string{"seq > $1"}

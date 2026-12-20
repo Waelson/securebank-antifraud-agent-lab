@@ -1,0 +1,17 @@
+id: fraude-discreta
+name: "Ruído: fraude discreta"
+description: >
+  Fraude que imita o comportamento normal: valor dentro da média, horário comercial,
+  aparelho de sempre. Só o recebedor (chave nova) denuncia. Existe para o modelo da fase 2
+  não ficar artificialmente bom.
+label: fraud
+typology: conta_laranja
+noise: true
+step_up_response: deny
+steps:
+  - repeat: 1
+    payer: { select: distinct, pool: any }
+    payee: mule
+    amount: { avg_factor_min: 0.8, avg_factor_max: 1.5 }
+    hour: business
+    interval: { min_s: 0, max_s: 0 }

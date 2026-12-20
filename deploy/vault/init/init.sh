@@ -42,13 +42,14 @@ vault secrets list -format=json | grep -q '"secret/"' || vault secrets enable -p
 ensure_db_user() { # serviço banco papel
   svc=$1; db=$2; role=$3
   user="${db}_${role}"
-  pass=$(vault kv get -field=password "secret/$svc/database" 2>/dev/null || true)
-  [ -n "$pass" ] || pass=$(rand)
+  # dbpass, não pass: as variáveis do sh são globais e "pass" é a do laço owner/app
+  dbpass=$(vault kv get -field=password "secret/$svc/database" 2>/dev/null || true)
+  [ -n "$dbpass" ] || dbpass=$(rand)
 
   if psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$user'" | grep -q 1; then
-    psql -q -d postgres -c "ALTER ROLE \"$user\" WITH LOGIN PASSWORD '$pass'"
+    psql -q -d postgres -c "ALTER ROLE \"$user\" WITH LOGIN PASSWORD '$dbpass'"
   else
-    psql -q -d postgres -c "CREATE ROLE \"$user\" WITH LOGIN PASSWORD '$pass'"
+    psql -q -d postgres -c "CREATE ROLE \"$user\" WITH LOGIN PASSWORD '$dbpass'"
   fi
   if [ "$role" = owner ]; then
     psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
@@ -61,7 +62,7 @@ ensure_db_user() { # serviço banco papel
     psql -q -d "$db" -c "GRANT USAGE ON SCHEMA public TO \"$user\""
   fi
   vault kv put "secret/$svc/database" host="$PGHOST" port="$PGPORT" dbname="$db" \
-    username="$user" password="$pass" >/dev/null
+    username="$user" password="$dbpass" >/dev/null
   log "  banco: $user em $db (secret/$svc/database)"
 }
 
@@ -99,7 +100,10 @@ put_client() { # serviço client_id variável
     log "  keycloak: client $2 (secret/$1/keycloak)"
   fi
 }
-put_client lab-smoke lab-smoke KC_SECRET_LAB_SMOKE
+put_client lab-smoke     lab-smoke     KC_SECRET_LAB_SMOKE
+put_client core          core          KC_SECRET_CORE
+put_client simulator     simulador     KC_SECRET_SIMULADOR
+put_client bff-simulador bff-simulador KC_SECRET_BFF_SIMULADOR
 
 # Chave da OpenAI: só no Vault, lida pelo worker do agente (fase 5).
 if [ -n "${OPENAI_API_KEY:-}" ]; then

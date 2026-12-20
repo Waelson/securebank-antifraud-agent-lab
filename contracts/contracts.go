@@ -11,12 +11,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-//go:embed events/*.json events/topics.yaml
+//go:embed events/*.json events/topics.yaml openapi/*.yaml
 var files embed.FS
 
 // EventsFS devolve o diretório events/ com os schemas e o catálogo.
 func EventsFS() fs.FS {
 	sub, err := fs.Sub(files, "events")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}
+
+// OpenAPIFS devolve o diretório openapi/ com os contratos das APIs.
+func OpenAPIFS() fs.FS {
+	sub, err := fs.Sub(files, "openapi")
 	if err != nil {
 		panic(err)
 	}

@@ -7,44 +7,55 @@ agente investigador (RAG). PIX, SPI/BACEN e MED são simulados e todos os dados 
 Referências: documento de arquitetura e plano de implementação (oito fases). Este repositório
 implementa uma fase por PR.
 
-## Estado atual: fundação
+## Estado atual: fase 1 (core e simulador)
 
-A fundação sobe a plataforma com um comando e deixa as bibliotecas comuns prontas, para que
-todo serviço já nasça autenticado, com segredos no Vault, auditado e com trace.
+A fundação sobe a plataforma (Keycloak, Vault, Kafka, auditoria, OTel). A fase 1 põe o
+primeiro fluxo de negócio em cima dela: simulador → core de conta corrente → antifraude
+provisório (regras + score) → SPI simulado, com todo evento auditado e com trace.
 
 | Peça | O que tem |
 |---|---|
-| Infra (`deploy/compose`) | docker-compose com 6 redes e healthchecks: PostgreSQL (pgvector), Redis, Kafka (KRaft), Confluent Schema Registry, Keycloak, Vault (dev) + `vault-init`, OTel Collector, Jaeger v2, Prometheus, Grafana |
-| Keycloak (`deploy/keycloak`) | realm `securebank` como código: 9 papéis, clients dos BFFs (PKCE), clients de serviço, audiências das APIs, claim `actor_type`, atributos `tenant` e `segmentos_permitidos`, usuários de teste com TOTP obrigatório |
-| Vault (`deploy/vault/init`) | AppRole e política por serviço, usuários do PostgreSQL com senha só no Vault, chave da OpenAI só no Vault |
-| Contratos (`contracts/events`) | envelope comum em JSON Schema, catálogo de tópicos, exemplos válidos e inválidos |
-| Go (`services/pkg`) | JWT via JWKS, OTel (HTTP, Kafka, SQL), Kafka com envelope e traceparent, outbox, Vault AppRole, OPA embutido |
-| Auditoria (`services/audit`) | consumidor Kafka, tabela só de inclusão com hash encadeado, `GET /audit/records`, `GET /audit/verify`, verificação periódica |
-| Ferramentas (`services/tools`) | `contracts-init` (tópicos + schemas no Registry) e `smoke` (teste de fumaça) |
-| Python (`python/securebank-common`) | OTel, Vault AppRole e envelope com a mesma validação do Go |
-| CI (`.github/workflows`) | lint e testes Go e Python, contratos, `opa test`, e um job que roda `make up` + `make smoke` numa máquina limpa |
+| Contratos (`contracts/`) | OpenAPI 3.1 do core, do antifraude, do SPI e do simulador; schemas `pix.transfer.requested`, `fraud.evaluated`, `pix.transfer.decided`, `simulation.run_started/finished` |
+| Core (`services/core`) | contas, chaves PIX, DICT simulado, razão de partidas dobradas (só inclusão), `POST /pix/transfers` com `Idempotency-Key`, reserva de saldo e limite diário, antifraude com timeout de 150 ms (sem resposta = `NOT_EVALUATED`, sempre aprova), step-up com expiração, outbox com traceparent, liquidação e devolução no SPI |
+| Antifraude provisório (`services/fraud`) | regras duras (chave marcada, lista de bloqueio) + score de regras com motivos, faixas por segmento (`faixas-v1`), contrato final (o modelo de ML entra na fase 2) |
+| SPI simulado (`services/spi`) | liquidação idempotente com E2E id, devolução (MED ou operacional) |
+| Simulador (`services/simulator`) | contas sintéticas por segmento (laranjas, vítimas, recebedores), cenários em YAML (conta laranja, falsa central, account takeover, pequenas em sequência, recebedor novo de madrugada e ruídos), relógio simulado, seed, `simulation_run_id`, log ao vivo (SSE), descarte da execução, placar esperado × decidido com p50/p99 |
+| BFF + UI (`services/bff`, `ui/simulador`) | OIDC com PKCE, sessão em cookie httpOnly, token só no servidor; UI React/TypeScript com execução, cenários, contas, log ao vivo com link para o Jaeger e placar |
+| Fundação | PostgreSQL, Redis, Kafka, Schema Registry, Keycloak (realm como código + `keycloak-sync`), Vault + AppRole por serviço, auditoria com hash encadeado, OTel Collector, Jaeger, Prometheus, Grafana |
 
 ## Como rodar
 
-Pré-requisitos: Docker Desktop com pelo menos 4 GB para a fundação (o compose completo das
-próximas fases vai pedir de 8 a 10 GB), `make` e Go 1.27+ e `uv` só para rodar os testes fora
-dos containers.
+Pré-requisitos: Docker Desktop com pelo menos 4 GB (a fase 1 soma uns 200 MB à fundação;
+o Jaeger guarda no máximo 4 mil traces em memória), `make`, e Go 1.27+, `uv` e `pnpm` só para
+rodar os testes fora dos containers.
 
 ```sh
 make env     # gera deploy/compose/.env com segredos aleatórios (fora do Git)
 make up      # sobe tudo na ordem e espera ficar saudável
-make smoke   # confere o critério de pronto da fundação
+make smoke   # fundação + fase 1 (idempotência e uma execução curta do simulador)
+make check-fase1          # execução de 10 mil transações: total do core = total da auditoria
+make check-nao-avaliado   # para o antifraude e confere que o core aprova como NOT_EVALUATED
 make stats   # memória por container
 make down    # para (mantém os dados);  make clean apaga também os volumes
 ```
 
 | URL | O quê |
 |---|---|
+| http://localhost:5174 | UI do simulador (`fabio.operador`, papel `operador_simulacao`) |
 | http://keycloak.localhost:8080/admin | Console do Keycloak (`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` do `.env`) |
 | http://localhost:16686 | Jaeger |
 | http://localhost:3000 | Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`), painel "SecureBank: plataforma" |
 | http://localhost:8200 | Vault (token `VAULT_DEV_ROOT_TOKEN`) |
 | http://localhost:8090 | API de auditoria (exige token com o papel `auditor`) |
+| http://localhost:8091 | API do core, para inspeção (exige token com audiência `api-core`) |
+
+Todas as portas são publicadas só em 127.0.0.1: nada do laboratório fica acessível pela rede
+local.
+
+O `--import-realm` do Keycloak só importa o realm na primeira subida. Por isso o job
+`keycloak-sync` reaplica o `realm-securebank.json` a cada `make up`: clients e service accounts
+voltam a ser os do arquivo, papéis que faltam são criados, e usuários humanos (senha, TOTP)
+não mudam.
 
 O endereço do Keycloak é `keycloak.localhost` para o navegador e para os containers, para o
 `iss` do token ser o mesmo nos dois lados. Navegadores e o `curl` já resolvem `*.localhost`
@@ -62,6 +73,15 @@ grava a cada subida.
 `ana.n1`, `bruno.n2`, `carla.supervisora`, `diego.gestor`, `elisa.auditora`, `fabio.operador`,
 `gabi.curadora`, `hugo.contribuidor`, `iris.admin`, todos com a senha `KC_TEST_USER_PASSWORD`
 do `.env`. No primeiro login cada um configura o TOTP (MFA obrigatório).
+
+## Critério de pronto da fase 1
+
+| Critério | Como conferir |
+|---|---|
+| Execução de 10 mil transações sem perder eventos (total do core = total da auditoria) | `make check-fase1` (no CI roda com 2 mil) |
+| Com o antifraude fora do ar, as transferências saem `NOT_EVALUATED` e aprovadas | `make check-nao-avaliado` |
+| A mesma `Idempotency-Key` não duplica lançamentos | `make smoke` |
+| O placar mostra esperado × decidido por cenário e latência p50/p99 | aba Placar da UI; `make smoke` imprime o resumo |
 
 ## Critério de pronto da fundação
 
@@ -82,8 +102,16 @@ deploy/vault/init/     job vault-init (services.conf define os AppRoles)
 deploy/otel/           collector.yaml (lista permitida de atributos, LGPD)
 deploy/grafana/        datasources e painéis
 services/pkg/          bibliotecas Go comuns
+contracts/openapi/     OpenAPI 3.1 das APIs
+deploy/jaeger/         config do Jaeger (memória limitada)
 services/audit/        serviço de auditoria
-services/tools/        contracts-init e smoke
+services/core/         core de conta corrente
+services/fraud/        antifraude provisório (regras + score)
+services/spi/          SPI simulado
+services/simulator/    simulador (cenários em scenarios/*.yaml)
+services/bff/          BFF genérico (OIDC + PKCE) que serve a UI
+services/tools/        contracts-init, realm-sync e smoke
+ui/simulador/          UI React/TypeScript do simulador
 python/                pacotes Python (uv workspace)
 policies/              políticas Rego (a partir da fase 3)
 docs/adr/              decisões

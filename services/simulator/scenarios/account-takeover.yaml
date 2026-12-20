@@ -1,0 +1,24 @@
+id: account-takeover
+name: Account takeover
+description: >
+  O fraudador entra na conta de um cliente por outro aparelho e de outra cidade, faz um
+  PIX pequeno de teste e em seguida valores altos para uma chave nova. No step-up ele
+  falha, porque não tem o segundo fator do cliente.
+label: fraud
+typology: account_takeover
+step_up_response: deny
+steps:
+  - repeat: 1
+    payer: { select: instance, pool: any }
+    payee: mule
+    amount: { min_cents: 100, max_cents: 1000 }
+    device: new
+    geo: far
+    interval: { min_s: 0, max_s: 0 }
+  - repeat: 2
+    payer: { select: instance, pool: any }
+    payee: mule
+    amount: { avg_factor_min: 10, avg_factor_max: 30 }
+    device: new
+    geo: far
+    interval: { min_s: 120, max_s: 600 }

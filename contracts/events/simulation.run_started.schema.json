@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/simulation.run_started.schema.json",
+  "title": "SimulationRunStarted",
+  "description": "Um operador iniciou uma execução do simulador. O ator do envelope é o operador (sub do token).",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "required": ["actor", "simulation_run_id"],
+      "properties": {
+        "event_type": { "const": "simulation.run_started" },
+        "simulation_run_id": { "type": "string", "format": "uuid" },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["run_id", "mode", "tps", "seed", "scenario_ids"],
+          "properties": {
+            "run_id": { "type": "string", "format": "uuid" },
+            "mode": { "type": "string", "enum": ["continuous", "scenarios"] },
+            "tps": { "type": "number", "exclusiveMinimum": 0 },
+            "total_transfers": { "type": ["integer", "null"], "minimum": 1 },
+            "duration_s": { "type": ["integer", "null"], "minimum": 1 },
+            "fraud_ratio": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "seed": { "type": "integer" },
+            "scenario_ids": { "type": "array", "items": { "type": "string" } },
+            "account_count": { "type": "integer", "minimum": 0 },
+            "step_up_mode": { "type": "string", "enum": ["auto", "manual"] }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -72,6 +72,8 @@ processors:
       - scenario_id
       - transfer_id
       - case_id
+      - segment
+      - status
       - decision
       - score
       - model_version

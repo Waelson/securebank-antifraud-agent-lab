@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/fraud.evaluated.schema.json",
+  "title": "FraudEvaluated",
+  "description": "O motor antifraude avaliou uma transação. Publicado pelo antifraude a cada POST /fraud/evaluate respondido.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": { "const": "fraud.evaluated" },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transfer_id", "segment", "score", "decision", "reasons", "rules_hit", "model_version", "policy_version", "latency_ms"],
+          "properties": {
+            "transfer_id": { "type": "string", "format": "uuid" },
+            "segment": { "type": "string", "enum": ["varejo", "alta_renda", "pj"] },
+            "score": { "type": "number", "minimum": 0, "maximum": 1 },
+            "decision": { "type": "string", "enum": ["APPROVED", "APPROVED_FLAGGED", "STEP_UP", "BLOCKED"] },
+            "reasons": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["feature", "contribution"],
+                "properties": {
+                  "feature": { "type": "string" },
+                  "value": { "type": ["number", "string", "boolean", "null"] },
+                  "contribution": { "type": "number", "description": "Peso do motivo no score (SHAP a partir da fase 2)." }
+                }
+              }
+            },
+            "rules_hit": { "type": "array", "items": { "type": "string" } },
+            "model_version": { "type": "string", "minLength": 1 },
+            "policy_version": { "type": "string", "minLength": 1, "description": "Versão das faixas de score por segmento." },
+            "shadow_score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+            "latency_ms": { "type": "number", "minimum": 0 }
+          }
+        }
+      }
+    }
+  ]
+}

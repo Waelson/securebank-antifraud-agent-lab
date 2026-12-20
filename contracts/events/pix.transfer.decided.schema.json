@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/pix.transfer.decided.schema.json",
+  "title": "PixTransferDecided",
+  "description": "Estado final de um PIX Out no core, gravado na outbox na mesma transação dos lançamentos. Um evento por transferência: no STEP_UP ele sai quando o step-up é respondido ou expira.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": { "const": "pix.transfer.decided" },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transfer_id", "final_status", "decision", "score", "model_version", "segment", "amount_cents", "source_account_id", "customer_id"],
+          "properties": {
+            "transfer_id": { "type": "string", "format": "uuid" },
+            "final_status": { "type": "string", "enum": ["COMPLETED", "REJECTED"] },
+            "decision": { "type": "string", "enum": ["APPROVED", "APPROVED_FLAGGED", "STEP_UP", "BLOCKED", "NOT_EVALUATED"] },
+            "score": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "null quando NOT_EVALUATED." },
+            "model_version": { "type": ["string", "null"] },
+            "policy_version": { "type": ["string", "null"] },
+            "reasons": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "required": ["feature", "contribution"],
+                "properties": {
+                  "feature": { "type": "string" },
+                  "value": { "type": ["number", "string", "boolean", "null"] },
+                  "contribution": { "type": "number" }
+                }
+              }
+            },
+            "rules_hit": { "type": "array", "items": { "type": "string" } },
+            "segment": { "type": "string", "enum": ["varejo", "alta_renda", "pj"] },
+            "amount_cents": { "type": "integer", "minimum": 1 },
+            "source_account_id": { "type": "string", "format": "uuid" },
+            "customer_id": { "type": "string", "format": "uuid" },
+            "scenario_id": { "type": ["string", "null"] },
+            "step_up_result": { "type": ["string", "null"], "enum": ["confirm", "deny", "timeout", null] },
+            "not_evaluated_reason": { "type": ["string", "null"], "enum": ["timeout", "unavailable", "error", null] },
+            "fraud_latency_ms": { "type": ["number", "null"], "minimum": 0 }
+          }
+        }
+      }
+    }
+  ]
+}

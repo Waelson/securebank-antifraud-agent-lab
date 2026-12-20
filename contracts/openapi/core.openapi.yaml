@@ -1,0 +1,289 @@
+openapi: 3.1.0
+info:
+  title: Core de conta corrente (SecureBank)
+  version: 1.0.0
+  description: |
+    API pública do core. O simulador usa a mesma API que um canal real usaria, sem atalho
+    para o banco. Valores em centavos (amount_cents), datas em ISO 8601 UTC, header
+    traceparent em toda chamada. Token do Keycloak com aud=api-core.
+
+    Fluxo do POST /pix/transfers: valida saldo e limite diário, reserva o valor e grava
+    pix.transfer.requested na outbox; chama POST /fraud/evaluate com corte em 150 ms
+    (timeout ou erro = NOT_EVALUATED, que sempre aprova); aplica a decisão (lançamentos de
+    dupla entrada, reserva mantida no STEP_UP ou liberada no BLOCKED) e grava
+    pix.transfer.decided na outbox, na mesma transação.
+servers:
+  - url: http://core:8080
+security:
+  - bearer: []
+paths:
+  /pix/transfers:
+    post:
+      operationId: createPixTransfer
+      summary: Inicia um PIX Out
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTransferRequest" }
+      responses:
+        "201":
+          description: Transferência criada e decidida (ou aguardando step-up)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "200":
+          description: Repetição do mesmo Idempotency-Key com o mesmo corpo. Devolve a mesma transferência, sem novo lançamento (header Idempotent-Replayed=true).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: O mesmo Idempotency-Key ainda está em processamento
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: Recusada antes do antifraude (insufficient_funds, daily_limit_exceeded, account_not_active) ou Idempotency-Key reaproveitado com outro corpo (idempotency_key_reused)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /pix/transfers/{transfer_id}:
+    get:
+      operationId: getPixTransfer
+      parameters: [{ $ref: "#/components/parameters/TransferId" }]
+      responses:
+        "200":
+          description: Transferência com os lançamentos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "404": { $ref: "#/components/responses/Error" }
+  /pix/transfers/{transfer_id}/step-up:
+    post:
+      operationId: answerStepUp
+      summary: Resposta simulada do cliente ao step-up
+      parameters: [{ $ref: "#/components/parameters/TransferId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [response]
+              properties:
+                response: { type: string, enum: [confirm, deny] }
+      responses:
+        "200":
+          description: Estado final (COMPLETED se confirmou, REJECTED se negou)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transfer" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}:
+    get:
+      operationId: getAccount
+      parameters:
+        - { name: account_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Conta com saldo, reserva e limites
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "404": { $ref: "#/components/responses/Error" }
+  /lab/population:
+    post:
+      operationId: createPopulation
+      summary: "Laboratório: cria clientes, contas, chaves e recebedores sintéticos"
+      description: Só com LAB_MODE=true e só para o client simulador. Dados sempre sintéticos.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Population" }
+      responses:
+        "201":
+          description: Criados (ou já existentes, pelo id)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customers: { type: integer }
+                  accounts: { type: integer }
+                  directory_keys: { type: integer }
+  /lab/runs/{simulation_run_id}/summary:
+    get:
+      operationId: runSummary
+      summary: "Laboratório: totais do core para uma execução do simulador"
+      parameters:
+        - { name: simulation_run_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Totais por decisão e estado, eventos na outbox e conferência da razão
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunSummary" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    TransferId:
+      name: transfer_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Erro
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string }
+        message: { type: string }
+    Segment: { type: string, enum: [varejo, alta_renda, pj] }
+    Decision: { type: string, enum: [APPROVED, APPROVED_FLAGGED, STEP_UP, BLOCKED, NOT_EVALUATED] }
+    Geo:
+      type: object
+      required: [lat, lon]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lon: { type: number, minimum: -180, maximum: 180 }
+    CreateTransferRequest:
+      type: object
+      additionalProperties: false
+      required: [source_account_id, destination_pix_key, amount_cents]
+      properties:
+        source_account_id: { type: string, format: uuid }
+        destination_pix_key: { type: string, minLength: 1, maxLength: 77 }
+        amount_cents: { type: integer, minimum: 1, maximum: 100000000 }
+        description: { type: string, maxLength: 140, description: Texto livre do pagador (conteúdo não confiável) }
+        device_id: { type: string, maxLength: 100 }
+        geo: { $ref: "#/components/schemas/Geo" }
+        simulation_run_id: { type: string, format: uuid }
+        scenario_id: { type: string, maxLength: 100 }
+        simulated_at:
+          type: string
+          format: date-time
+          description: "Laboratório: relógio simulado (madrugada, meses simulados). Só aceito do client simulador com LAB_MODE=true."
+    Reason:
+      type: object
+      required: [feature, contribution]
+      properties:
+        feature: { type: string }
+        value: { type: [number, string, boolean, "null"] }
+        contribution: { type: number }
+    LedgerEntry:
+      type: object
+      properties:
+        entry_id: { type: integer }
+        account_id: { type: string, format: uuid }
+        direction: { type: string, enum: [debit, credit] }
+        amount_cents: { type: integer }
+        kind: { type: string, enum: [pix_out, pix_out_return] }
+        created_at: { type: string, format: date-time }
+    Transfer:
+      type: object
+      required: [transfer_id, status, amount_cents, source_account_id, trace_id]
+      properties:
+        transfer_id: { type: string, format: uuid }
+        status: { type: string, enum: [PENDING_EVALUATION, PENDING_STEP_UP, COMPLETED, REJECTED] }
+        decision: { oneOf: [{ $ref: "#/components/schemas/Decision" }, { type: "null" }] }
+        score: { type: [number, "null"] }
+        reasons: { type: array, items: { $ref: "#/components/schemas/Reason" } }
+        rules_hit: { type: array, items: { type: string } }
+        model_version: { type: [string, "null"] }
+        policy_version: { type: [string, "null"] }
+        not_evaluated_reason: { type: [string, "null"], enum: [timeout, unavailable, error, null] }
+        fraud_latency_ms: { type: [number, "null"] }
+        step_up_result: { type: [string, "null"], enum: [confirm, deny, timeout, null] }
+        step_up_expires_at: { type: [string, "null"], format: date-time }
+        rejection_reason: { type: [string, "null"] }
+        amount_cents: { type: integer }
+        source_account_id: { type: string, format: uuid }
+        destination_pix_key: { type: string }
+        segment: { $ref: "#/components/schemas/Segment" }
+        settlement_status: { type: [string, "null"], enum: [PENDING, SETTLED, RETURNED, null] }
+        e2e_id: { type: [string, "null"] }
+        simulation_run_id: { type: [string, "null"] }
+        scenario_id: { type: [string, "null"] }
+        trace_id: { type: string }
+        requested_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: [string, "null"], format: date-time }
+        entries: { type: array, items: { $ref: "#/components/schemas/LedgerEntry" } }
+    Account:
+      type: object
+      properties:
+        account_id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        segment: { $ref: "#/components/schemas/Segment" }
+        status: { type: string, enum: [active, blocked] }
+        balance_cents: { type: integer }
+        reserved_cents: { type: integer }
+        available_cents: { type: integer }
+        daily_pix_limit_cents: { type: integer }
+        daily_pix_used_cents: { type: integer }
+        created_at: { type: string, format: date-time }
+    Population:
+      type: object
+      required: [customers, directory]
+      properties:
+        customers:
+          type: array
+          maxItems: 5000
+          items:
+            type: object
+            required: [customer_id, account_id, segment, display_name, balance_cents, daily_pix_limit_cents, pix_key]
+            properties:
+              customer_id: { type: string, format: uuid }
+              account_id: { type: string, format: uuid }
+              segment: { $ref: "#/components/schemas/Segment" }
+              display_name: { type: string, description: Nome sintético }
+              balance_cents: { type: integer, minimum: 0 }
+              daily_pix_limit_cents: { type: integer, minimum: 0 }
+              pix_key: { type: string }
+              created_at: { type: string, format: date-time }
+        directory:
+          type: array
+          maxItems: 20000
+          description: DICT simulado com as chaves de recebedores em outras instituições
+          items:
+            type: object
+            required: [pix_key, key_type, holder_name, ispb]
+            properties:
+              pix_key: { type: string }
+              key_type: { type: string, enum: [cpf, cnpj, phone, email, evp] }
+              holder_name: { type: string }
+              holder_type: { type: string, enum: [pf, pj] }
+              ispb: { type: string, pattern: "^[0-9]{8}$" }
+              key_created_at: { type: string, format: date-time }
+              flagged: { type: boolean, description: Marcação MED/DICT simulada }
+    RunSummary:
+      type: object
+      properties:
+        simulation_run_id: { type: string, format: uuid }
+        transfers: { type: integer }
+        by_status: { type: object, additionalProperties: { type: integer } }
+        by_decision: { type: object, additionalProperties: { type: integer } }
+        decided_events: { type: integer, description: pix.transfer.decided gravados na outbox }
+        decided_events_published: { type: integer }
+        pending_step_up: { type: integer }
+        ledger_balanced: { type: boolean, description: Soma dos débitos = soma dos créditos }

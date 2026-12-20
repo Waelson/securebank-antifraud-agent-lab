@@ -1,0 +1,45 @@
+# Jaeger v2 (all-in-one) com armazenamento em memória LIMITADO. Sem limite, cada PIX
+# (cerca de 60 spans) ocupa dezenas de KB e uma execução de 10 mil transações passava de
+# 800 MB. Com max_traces o Jaeger descarta os traces mais antigos: os links do log ao
+# vivo continuam valendo para as transações recentes.
+service:
+  extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+  telemetry:
+    logs:
+      level: warn
+
+extensions:
+  healthcheckv2:
+    use_v2: true
+    http:
+      endpoint: 0.0.0.0:13133
+  jaeger_query:
+    storage:
+      traces: memstore
+    ui:
+      config_file: ""
+  jaeger_storage:
+    backends:
+      memstore:
+        memory:
+          max_traces: ${env:JAEGER_MAX_TRACES:-4000}
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: memstore
