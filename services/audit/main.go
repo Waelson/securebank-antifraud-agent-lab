@@ -217,6 +217,18 @@ func serve(ctx context.Context) error {
 		}
 		httpx.JSON(w, http.StatusOK, map[string]any{"records": recs, "count": len(recs)})
 	})))
+	mux.Handle("GET /audit/count", protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		n, err := store.Count(r.Context(), Filter{
+			TraceID: q.Get("trace_id"), CaseID: q.Get("case_id"), Actor: q.Get("actor"),
+			EventType: q.Get("event_type"), SimulationRunID: q.Get("simulation_run_id"),
+		})
+		if err != nil {
+			httpx.Error(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		httpx.JSON(w, http.StatusOK, map[string]any{"count": n})
+	})))
 	mux.Handle("GET /audit/verify", protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		from, _ := strconv.ParseInt(r.URL.Query().Get("from_seq"), 10, 64)
 		to, _ := strconv.ParseInt(r.URL.Query().Get("to_seq"), 10, 64)

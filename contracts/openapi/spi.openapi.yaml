@@ -1,0 +1,84 @@
+openapi: 3.1.0
+info:
+  title: SPI/BACEN simulado
+  version: 1.0.0
+  description: |
+    Liquidação e devolução simuladas. Na fase 3 o serviço de execução do MED também chama
+    este serviço. Token com aud=api-spi.
+servers:
+  - url: http://spi:8080
+security:
+  - bearer: []
+paths:
+  /spi/settlements:
+    post:
+      operationId: settle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transfer_id, amount_cents, payee_pix_key, payee_ispb]
+              properties:
+                transfer_id: { type: string, format: uuid }
+                amount_cents: { type: integer, minimum: 1 }
+                payer_ispb: { type: string }
+                payee_ispb: { type: string }
+                payee_pix_key: { type: string }
+      responses:
+        "200":
+          description: Resultado da liquidação (idempotente por transfer_id)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settlement" }
+  /spi/settlements/{e2e_id}:
+    get:
+      operationId: getSettlement
+      parameters:
+        - { name: e2e_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Liquidação
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settlement" }
+        "404": { description: Não encontrada }
+  /spi/settlements/{e2e_id}/returns:
+    post:
+      operationId: requestReturn
+      summary: Devolução (operacional ou MED)
+      parameters:
+        - { name: e2e_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_cents, reason]
+              properties:
+                amount_cents: { type: integer, minimum: 1 }
+                reason: { type: string, enum: [med_fraude, operacional] }
+      responses:
+        "200":
+          description: Devolução registrada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settlement" }
+        "404": { description: Não encontrada }
+        "422": { description: Valor acima do liquidado }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Settlement:
+      type: object
+      properties:
+        e2e_id: { type: string, description: Identificador fim a fim simulado }
+        transfer_id: { type: string, format: uuid }
+        status: { type: string, enum: [SETTLED, RETURNED] }
+        amount_cents: { type: integer }
+        returned_cents: { type: integer }
+        reason: { type: [string, "null"] }
+        settled_at: { type: string, format: date-time }

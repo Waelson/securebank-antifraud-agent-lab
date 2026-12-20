@@ -1,0 +1,15 @@
+id: conta-laranja
+name: Conta laranja
+description: >
+  Vários pagadores diferentes, que nunca pagaram essa chave, enviam para a mesma chave
+  criada há poucos dias, em poucas horas. O sinal forte é o número de pagadores distintos
+  do recebedor em 24 h.
+label: fraud
+typology: conta_laranja
+step_up_response: deny
+steps:
+  - repeat: 8
+    payer: { select: distinct, pool: any }
+    payee: mule
+    amount: { min_cents: 30000, max_cents: 150000 }
+    interval: { min_s: 300, max_s: 2400 }

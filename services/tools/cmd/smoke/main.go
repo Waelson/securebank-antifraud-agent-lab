@@ -1,10 +1,19 @@
-// smoke confere o critério de pronto da fundação:
+// smoke confere os critérios de pronto do laboratório.
+//
+// Fundação:
 //
 //  1. a API de auditoria rejeita chamada sem token e com token inválido;
 //  2. um token do Keycloak (client credentials, segredo lido do Vault) é aceito;
 //  3. um evento de teste publicado no Kafka aparece na auditoria com hash;
 //  4. GET /audit/verify confirma a cadeia;
 //  5. o mesmo trace aparece no Jaeger, com spans do produtor e da auditoria.
+//
+// Fase 1 (fase1.go): idempotência no core e uma execução curta do simulador, com o total
+// do core igual ao da auditoria. Subcomandos:
+//
+//	smoke                fundação + fase 1 com uma execução de 300 transações
+//	smoke fase1 -n 10000 só a fase 1, com uma execução de N transações
+//	smoke nao-avaliado   transferências com o antifraude parado (make check-nao-avaliado)
 package main
 
 import (
@@ -44,10 +53,25 @@ func step(ok bool, msg string, args ...any) {
 }
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	mode, n := parseArgs()
+	timeout := 3*time.Minute + time.Duration(n/40)*time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	shutdown, err := otelx.Setup(ctx, "smoke-test", "0.1.0")
 	must(err)
+
+	switch mode {
+	case "fase1":
+		token := labToken(ctx)
+		fase1(ctx, token, n)
+		finish("Fase 1 OK")
+		return
+	case "nao-avaliado":
+		token := labToken(ctx)
+		notEvaluated(ctx, token)
+		finish("Antifraude fora do ar: core aprovou tudo como NOT_EVALUATED")
+		return
+	}
 
 	fmt.Println("Teste de fumaça da fundação SecureBank Antifraude")
 	fmt.Println(strings.Repeat("-", 60))
@@ -59,11 +83,7 @@ func main() {
 	step(st == http.StatusUnauthorized, "auditoria com token inválido responde 401 (recebido %d)", st)
 
 	// 2. Token do Keycloak com o segredo do client lido do Vault.
-	vc, err := vaultx.Login(ctx, vaultx.Config{Addr: config.String("VAULT_ADDR", "http://vault:8200"),
-		AppRoleDir: config.String("VAULT_APPROLE_DIR", "/vault/approle")})
-	must(err)
-	kc, err := vc.KV(ctx, "lab-smoke/keycloak")
-	must(err)
+	kc := labSecret(ctx)
 	step(kc["client_secret"] != "", "segredo do client lab-smoke lido do Vault via AppRole")
 	token, err := clientCredentials(ctx, kc["client_id"], kc["client_secret"])
 	step(err == nil, "token obtido no Keycloak por client credentials %v", errOrEmpty(err))
@@ -137,12 +157,49 @@ func main() {
 	step(services["smoke-test"] && services["auditoria"], "trace %s no Jaeger com spans de %v", traceID, keys(services))
 	fmt.Printf("   abrir: http://localhost:16686/trace/%s\n", traceID)
 
+	fmt.Println()
+	fase1(ctx, token, n)
+	finish("Fundação e fase 1 OK")
+}
+
+func parseArgs() (string, int) {
+	mode, n := "", 300
+	args := os.Args[1:]
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		mode, args = args[0], args[1:]
+	}
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-n" && i+1 < len(args) {
+			fmt.Sscan(args[i+1], &n)
+			i++
+		}
+	}
+	return mode, n
+}
+
+func finish(ok string) {
 	fmt.Println(strings.Repeat("-", 60))
 	if failures > 0 {
 		fmt.Printf("%d verificação(ões) falharam\n", failures)
 		os.Exit(1)
 	}
-	fmt.Println("Fundação OK")
+	fmt.Println(ok)
+}
+
+func labSecret(ctx context.Context) map[string]string {
+	vc, err := vaultx.Login(ctx, vaultx.Config{Addr: config.String("VAULT_ADDR", "http://vault:8200"),
+		AppRoleDir: config.String("VAULT_APPROLE_DIR", "/vault/approle")})
+	must(err)
+	kc, err := vc.KV(ctx, "lab-smoke/keycloak")
+	must(err)
+	return kc
+}
+
+func labToken(ctx context.Context) string {
+	kc := labSecret(ctx)
+	token, err := clientCredentials(ctx, kc["client_id"], kc["client_secret"])
+	must(err)
+	return token
 }
 
 func clientCredentials(ctx context.Context, id, secret string) (string, error) {

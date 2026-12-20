@@ -69,10 +69,10 @@ func TestEnvelopeOnlyForTopicWithoutSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := []byte(`{"event_id":"7d0c6f6e-3a7b-4c5e-9f39-1f2a0c6e7b11","event_type":"pix.transfer.decided",
+	raw := []byte(`{"event_id":"7d0c6f6e-3a7b-4c5e-9f39-1f2a0c6e7b11","event_type":"case.opened",
 	"schema_version":"1.0","occurred_at":"2026-12-20T15:30:00Z","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736",
 	"producer":"core","data":{"qualquer":"coisa"}}`)
-	if err := v.Validate("pix.transfer.decided", raw); err != nil {
+	if err := v.Validate("case.opened", raw); err != nil {
 		t.Fatal(err)
 	}
 }

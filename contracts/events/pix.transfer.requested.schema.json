@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/pix.transfer.requested.schema.json",
+  "title": "PixTransferRequested",
+  "description": "O core aceitou um PIX Out, reservou o valor e vai pedir a avaliação do antifraude. Gravado na outbox na mesma transação da reserva.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": { "const": "pix.transfer.requested" },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transfer_id", "source_account_id", "customer_id", "segment", "destination_pix_key", "amount_cents", "requested_at"],
+          "properties": {
+            "transfer_id": { "type": "string", "format": "uuid" },
+            "source_account_id": { "type": "string", "format": "uuid" },
+            "customer_id": { "type": "string", "format": "uuid" },
+            "segment": { "$ref": "#/$defs/segment" },
+            "destination_pix_key": { "type": "string", "minLength": 1, "maxLength": 77 },
+            "amount_cents": { "type": "integer", "minimum": 1 },
+            "device_id": { "type": ["string", "null"], "maxLength": 100 },
+            "scenario_id": { "type": ["string", "null"], "maxLength": 100 },
+            "requested_at": { "type": "string", "format": "date-time", "description": "Momento da transação. No simulador pode ser o relógio simulado." }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "segment": { "type": "string", "enum": ["varejo", "alta_renda", "pj"] }
+  }
+}

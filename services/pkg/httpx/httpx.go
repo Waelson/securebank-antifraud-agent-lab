@@ -44,3 +44,15 @@ func Health(mux *http.ServeMux, checks map[string]Check) {
 		JSON(w, status, res)
 	})
 }
+
+// DecodeJSON lê um corpo JSON de até maxBytes, recusando campos desconhecidos. Em caso de
+// erro já responde 400 e devolve false.
+func DecodeJSON(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		Error(w, http.StatusBadRequest, "invalid_request", "corpo inválido: "+err.Error())
+		return false
+	}
+	return true
+}

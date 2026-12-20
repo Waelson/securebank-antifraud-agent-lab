@@ -1,0 +1,20 @@
+id: falsa-central
+name: Golpe da falsa central
+description: >
+  Uma vítima, convencida por um falso atendente do banco, faz transferências altas para
+  uma chave nova, no próprio celular e em casa. No step-up a vítima confirma, porque está
+  sendo guiada pelo golpista: o step-up sozinho não salva este caso.
+label: fraud
+typology: falsa_central
+step_up_response: confirm
+steps:
+  - repeat: 1
+    payer: { select: instance, pool: vitima }
+    payee: mule
+    amount: { avg_factor_min: 8, avg_factor_max: 20 }
+    interval: { min_s: 0, max_s: 0 }
+  - repeat: 2
+    payer: { select: instance, pool: vitima }
+    payee: mule
+    amount: { avg_factor_min: 4, avg_factor_max: 10 }
+    interval: { min_s: 600, max_s: 1800 }

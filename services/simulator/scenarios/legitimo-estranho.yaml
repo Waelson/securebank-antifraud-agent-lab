@@ -1,0 +1,15 @@
+id: legitimo-estranho
+name: "Ruído: legítimo estranho"
+description: >
+  Cliente legítimo com comportamento atípico: valor alto, de madrugada, para um recebedor
+  novo (mas antigo no DICT). No step-up ele confirma. Mede os falsos positivos.
+label: legit
+noise: true
+step_up_response: confirm
+steps:
+  - repeat: 1
+    payer: { select: instance, pool: any }
+    payee: new_legit
+    amount: { avg_factor_min: 5, avg_factor_max: 15 }
+    hour: night
+    interval: { min_s: 0, max_s: 0 }

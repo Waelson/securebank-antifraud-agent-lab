@@ -11,16 +11,24 @@ topics:
     note: evento de teste da fundação
   - name: pix.transfer.requested
     partitions: 6
-    schema: null
-    note: fase 1 (core)
+    schema: pix.transfer.requested.schema.json
+    note: core, na outbox junto com a reserva
   - name: fraud.evaluated
     partitions: 6
-    schema: null
-    note: fase 1 (antifraude)
+    schema: fraud.evaluated.schema.json
+    note: antifraude, a cada avaliação respondida
   - name: pix.transfer.decided
     partitions: 6
-    schema: null
-    note: fase 1 (core, via outbox)
+    schema: pix.transfer.decided.schema.json
+    note: core, via outbox; um por transferência, com o estado final
+  - name: simulation.run_started
+    partitions: 1
+    schema: simulation.run_started.schema.json
+    note: simulador, start de uma execução (auditado)
+  - name: simulation.run_finished
+    partitions: 1
+    schema: simulation.run_finished.schema.json
+    note: simulador, fim, parada ou descarte de uma execução (auditado)
   - name: case.opened
     partitions: 6
     schema: null
@@ -41,6 +49,10 @@ topics:
     partitions: 3
     schema: null
     note: auditoria (monitoramento)
+  - name: dlq.simulator
+    partitions: 1
+    schema: null
+    note: eventos que o simulador não conseguiu processar
   - name: dlq.audit
     partitions: 1
     schema: null

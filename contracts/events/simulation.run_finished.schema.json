@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/simulation.run_finished.schema.json",
+  "title": "SimulationRunFinished",
+  "description": "Uma execução do simulador terminou (concluída, parada pelo operador ou com erro), ou teve os dados descartados.",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "type": "object",
+      "required": ["actor", "simulation_run_id"],
+      "properties": {
+        "event_type": { "const": "simulation.run_finished" },
+        "simulation_run_id": { "type": "string", "format": "uuid" },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["run_id", "status", "sent"],
+          "properties": {
+            "run_id": { "type": "string", "format": "uuid" },
+            "status": { "type": "string", "enum": ["completed", "stopped", "failed", "discarded"] },
+            "sent": { "type": "integer", "minimum": 0 },
+            "accepted": { "type": ["integer", "null"], "minimum": 0 },
+            "rejected_by_core": { "type": ["integer", "null"], "minimum": 0 },
+            "errors": { "type": ["integer", "null"], "minimum": 0 }
+          }
+        }
+      }
+    }
+  ]
+}

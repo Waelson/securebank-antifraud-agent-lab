@@ -1,0 +1,15 @@
+id: pequenas-em-sequencia
+name: Transações pequenas em sequência
+description: >
+  Muitos PIX pequenos, um atrás do outro, para a mesma chave nova, tentando ficar abaixo
+  dos limites e dos cortes de valor. O sinal é a velocidade, não o valor.
+label: fraud
+typology: pequenas_em_sequencia
+step_up_response: deny
+steps:
+  - repeat: 12
+    payer: { select: instance, pool: vitima }
+    payee: mule
+    amount: { min_cents: 5000, max_cents: 20000 }
+    device: new
+    interval: { min_s: 60, max_s: 240 }

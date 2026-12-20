@@ -6,3 +6,13 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 node_modules/
+# binários Go compilados localmente
+services/*/audit
+services/*/core
+services/*/fraud
+services/*/spi
+services/*/simulator
+services/*/bff
+ui/*/dist/
+/audit
+/simulator

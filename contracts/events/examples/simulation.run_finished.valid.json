@@ -1,0 +1,18 @@
+{
+  "event_id": "4b8f4b7e-6a3c-4c6f-8e7e-3d6a1b2c9f01",
+  "event_type": "simulation.run_finished",
+  "schema_version": "1.0",
+  "occurred_at": "2026-12-20T15:33:20Z",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "simulation_run_id": "5d7f0c3e-2b1a-4f6e-9d8c-7a6b5c4d3e2f",
+  "producer": "simulador",
+  "actor": { "type": "human", "id": "3f0e2d1c-0b9a-4876-9543-210fedcba987" },
+  "data": {
+    "run_id": "5d7f0c3e-2b1a-4f6e-9d8c-7a6b5c4d3e2f",
+    "status": "completed",
+    "sent": 10000,
+    "accepted": 9990,
+    "rejected_by_core": 10,
+    "errors": 0
+  }
+}

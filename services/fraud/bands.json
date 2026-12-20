@@ -1,0 +1,9 @@
+{
+  "policy_version": "faixas-v1",
+  "nota": "Cortes iniciais do documento de arquitetura. PJ usa os mesmos cortes do Alta Renda. score < flag aprova; flag <= score < step_up marca; step_up <= score < block pede step-up; score >= block bloqueia.",
+  "segments": {
+    "varejo":     { "flag": 0.50, "step_up": 0.80, "block": 0.90 },
+    "alta_renda": { "flag": 0.60, "step_up": 0.80, "block": 0.90 },
+    "pj":         { "flag": 0.60, "step_up": 0.80, "block": 0.90 }
+  }
+}

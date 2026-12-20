@@ -1,0 +1,16 @@
+{
+  "event_id": "3b8f4b7e-6a3c-4c6f-8e7e-3d6a1b2c9f02",
+  "event_type": "simulation.run_started",
+  "schema_version": "1.0",
+  "occurred_at": "2026-12-20T15:29:59Z",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "simulation_run_id": "5d7f0c3e-2b1a-4f6e-9d8c-7a6b5c4d3e2f",
+  "producer": "simulador",
+  "data": {
+    "run_id": "5d7f0c3e-2b1a-4f6e-9d8c-7a6b5c4d3e2f",
+    "mode": "continuous",
+    "tps": 50,
+    "seed": 42,
+    "scenario_ids": []
+  }
+}

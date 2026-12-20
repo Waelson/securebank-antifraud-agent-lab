@@ -9,6 +9,11 @@ COPY contracts/go.mod contracts/go.sum* contracts/
 COPY services/pkg/go.mod services/pkg/go.sum services/pkg/
 COPY services/audit/go.mod services/audit/go.sum services/audit/
 COPY services/tools/go.mod services/tools/go.sum services/tools/
+COPY services/core/go.mod services/core/go.sum services/core/
+COPY services/fraud/go.mod services/fraud/go.sum services/fraud/
+COPY services/spi/go.mod services/spi/go.sum services/spi/
+COPY services/simulator/go.mod services/simulator/go.sum services/simulator/
+COPY services/bff/go.mod services/bff/go.sum services/bff/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download all
 COPY contracts/ contracts/
 COPY services/ services/
