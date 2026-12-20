@@ -1,0 +1,112 @@
+#!/bin/sh
+# vault-init: prepara o Vault (modo dev, em memória) a cada subida.
+#  1. habilita AppRole e cria um role + política por serviço (services.conf);
+#  2. cria os usuários do PostgreSQL de cada serviço e guarda as credenciais no KV v2;
+#  3. copia para o Vault os segredos de clients do Keycloak e a chave da OpenAI (.env);
+#  4. entrega role_id e secret_id de cada serviço em /approle/<serviço>/ (volume).
+# Nenhum serviço recebe segredo por variável de ambiente: só o próprio AppRole.
+set -eu
+
+export VAULT_ADDR="${VAULT_ADDR:-http://vault:8200}"
+: "${VAULT_TOKEN:?VAULT_TOKEN ausente}"
+: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD ausente}"
+PGHOST="${PGHOST:-postgres}"
+PGPORT="${PGPORT:-5432}"
+PGUSER="${PGUSER:-postgres}"
+export PGHOST PGPORT PGUSER PGPASSWORD="$POSTGRES_PASSWORD"
+OUT=/approle
+SERVICE_UID=65532   # usuário nonroot das imagens distroless
+
+log() { echo "[vault-init] $*"; }
+rand() { head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32; }
+
+log "aguardando o Vault em $VAULT_ADDR"
+i=0
+until vault status >/dev/null 2>&1; do
+  i=$((i+1)); [ $i -gt 60 ] && { log "Vault não respondeu"; exit 1; }
+  sleep 1
+done
+
+log "aguardando o PostgreSQL em $PGHOST"
+i=0
+until pg_isready -q; do
+  i=$((i+1)); [ $i -gt 60 ] && { log "PostgreSQL não respondeu"; exit 1; }
+  sleep 1
+done
+
+vault auth list -format=json | grep -q '"approle/"' || vault auth enable approle >/dev/null
+vault secrets list -format=json | grep -q '"secret/"' || vault secrets enable -path=secret kv-v2 >/dev/null
+
+# Garante o usuário do banco. Reaproveita a senha que já está no Vault, para não
+# derrubar conexões abertas quando o job roda de novo sem o Vault ter reiniciado.
+ensure_db_user() { # serviço banco papel
+  svc=$1; db=$2; role=$3
+  user="${db}_${role}"
+  pass=$(vault kv get -field=password "secret/$svc/database" 2>/dev/null || true)
+  [ -n "$pass" ] || pass=$(rand)
+
+  if psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$user'" | grep -q 1; then
+    psql -q -d postgres -c "ALTER ROLE \"$user\" WITH LOGIN PASSWORD '$pass'"
+  else
+    psql -q -d postgres -c "CREATE ROLE \"$user\" WITH LOGIN PASSWORD '$pass'"
+  fi
+  if [ "$role" = owner ]; then
+    psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+      || psql -q -d postgres -c "CREATE DATABASE \"$db\" OWNER \"$user\""
+    psql -q -d postgres -c "REVOKE ALL ON DATABASE \"$db\" FROM PUBLIC"
+    psql -q -d "$db" -c "REVOKE CREATE ON SCHEMA public FROM PUBLIC"
+  else
+    # O usuário de aplicação conecta, mas só recebe permissões pelas migrações.
+    psql -q -d postgres -c "GRANT CONNECT ON DATABASE \"$db\" TO \"$user\""
+    psql -q -d "$db" -c "GRANT USAGE ON SCHEMA public TO \"$user\""
+  fi
+  vault kv put "secret/$svc/database" host="$PGHOST" port="$PGPORT" dbname="$db" \
+    username="$user" password="$pass" >/dev/null
+  log "  banco: $user em $db (secret/$svc/database)"
+}
+
+# Bancos com dono precisam existir antes dos usuários app.
+for pass in owner app; do
+  grep -v '^[[:space:]]*#' /vault-init/services.conf | while read -r svc dbspec; do
+    [ -n "${svc:-}" ] || continue
+    [ -n "${dbspec:-}" ] || continue
+    db=${dbspec%%:*}; role=${dbspec##*:}
+    [ "$role" = "$pass" ] && ensure_db_user "$svc" "$db" "$role"
+  done
+done
+
+grep -v '^[[:space:]]*#' /vault-init/services.conf | while read -r svc dbspec; do
+  [ -n "${svc:-}" ] || continue
+  log "AppRole: $svc"
+  vault policy write "$svc" - >/dev/null <<POLICY
+path "secret/data/$svc/*"     { capabilities = ["read"] }
+path "secret/metadata/$svc/*" { capabilities = ["read", "list"] }
+POLICY
+  vault write -f "auth/approle/role/$svc" token_policies="$svc" token_ttl=1h token_max_ttl=24h \
+    secret_id_ttl=0 token_type=service >/dev/null
+  mkdir -p "$OUT/$svc"
+  vault read -field=role_id "auth/approle/role/$svc/role-id" > "$OUT/$svc/role_id"
+  vault write -f -field=secret_id "auth/approle/role/$svc/secret-id" > "$OUT/$svc/secret_id"
+  chown -R "$SERVICE_UID:$SERVICE_UID" "$OUT/$svc"
+  chmod 0500 "$OUT/$svc"; chmod 0400 "$OUT/$svc"/*
+done
+
+# Segredos de clients do Keycloak (gerados no .env e importados no realm).
+put_client() { # serviço client_id variável
+  val=$(eval "printf '%s' \"\${$3:-}\"")
+  if [ -n "$val" ]; then
+    vault kv put "secret/$1/keycloak" client_id="$2" client_secret="$val" >/dev/null
+    log "  keycloak: client $2 (secret/$1/keycloak)"
+  fi
+}
+put_client lab-smoke lab-smoke KC_SECRET_LAB_SMOKE
+
+# Chave da OpenAI: só no Vault, lida pelo worker do agente (fase 5).
+if [ -n "${OPENAI_API_KEY:-}" ]; then
+  vault kv put secret/agent-worker/openai api_key="$OPENAI_API_KEY" >/dev/null
+  log "  chave da OpenAI gravada em secret/agent-worker/openai"
+else
+  log "  OPENAI_API_KEY vazia: a chave pode ser gravada depois com 'make vault-openai'"
+fi
+
+log "pronto"

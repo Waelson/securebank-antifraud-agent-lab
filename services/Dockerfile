@@ -1,0 +1,22 @@
+# Imagem única para os binários Go do monorepo.
+#   docker build -f services/Dockerfile --build-arg PKG=./services/audit -t securebank/audit .
+# O contexto é a raiz do repositório, porque os módulos se enxergam pelo go.work.
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+ENV CGO_ENABLED=0 GOFLAGS=-trimpath
+COPY go.work go.work.sum* ./
+COPY contracts/go.mod contracts/go.sum* contracts/
+COPY services/pkg/go.mod services/pkg/go.sum services/pkg/
+COPY services/audit/go.mod services/audit/go.sum services/audit/
+COPY services/tools/go.mod services/tools/go.sum services/tools/
+RUN --mount=type=cache,target=/go/pkg/mod go mod download all
+COPY contracts/ contracts/
+COPY services/ services/
+ARG PKG
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go build -ldflags="-s -w" -o /out/app ${PKG}
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/app /app
+USER nonroot:nonroot
+ENTRYPOINT ["/app"]

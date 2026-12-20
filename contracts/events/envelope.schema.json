@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/envelope.schema.json",
+  "title": "EventEnvelope",
+  "description": "Cabeçalho comum de todo evento publicado no Kafka. O conteúdo específico de cada evento vai em data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "event_type", "schema_version", "occurred_at", "trace_id", "producer", "data"],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identificador único do evento. Usado para idempotência nos consumidores."
+    },
+    "event_type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "Tipo do evento, igual ao nome do tópico (sem o sufixo .vN)."
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "description": "Versão MAJOR.MINOR do schema de data. Mudança compatível sobe a menor."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Momento do fato, em ISO 8601 UTC."
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "trace_id do OpenTelemetry (W3C, 32 hex). O mesmo da auditoria, do Jaeger e do Langfuse."
+    },
+    "simulation_run_id": {
+      "type": ["string", "null"],
+      "description": "Execução do simulador que originou o evento, ou null."
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Serviço que publicou o evento."
+    },
+    "actor": {
+      "$ref": "#/$defs/actor"
+    },
+    "data": {
+      "type": "object",
+      "description": "Conteúdo específico do evento, validado pelo schema do tópico."
+    }
+  },
+  "$defs": {
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "description": "Quem causou o evento. Na auditoria, uma ação do agente nunca se confunde com a de um humano.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["human", "agent", "agent_on_behalf_of_human", "service"]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "sub do token (usuário ou client do Keycloak)."
+        },
+        "acting_for": {
+          "type": ["string", "null"],
+          "description": "sub do humano quando o agente age em nome dele (token exchange)."
+        },
+        "version": {
+          "type": ["string", "null"],
+          "description": "Versão do agente ou do serviço, quando aplicável."
+        }
+      }
+    }
+  }
+}

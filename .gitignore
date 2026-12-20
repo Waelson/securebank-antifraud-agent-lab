@@ -1,0 +1,8 @@
+deploy/compose/.env
+.sbx-ca.crt
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+node_modules/

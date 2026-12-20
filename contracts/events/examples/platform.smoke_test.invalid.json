@@ -1,0 +1,9 @@
+{
+  "event_id": "nao-e-uuid",
+  "event_type": "platform.smoke_test",
+  "schema_version": "1",
+  "occurred_at": "ontem",
+  "trace_id": "xyz",
+  "producer": "smoke-test",
+  "data": { "message": "faltam campos e sobram outros", "cpf": "123.456.789-00" }
+}
