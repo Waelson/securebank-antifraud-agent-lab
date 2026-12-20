@@ -1,0 +1,47 @@
+# Catálogo de tópicos do Kafka.
+# O job contracts-init cria cada tópico e registra o schema no Confluent Schema Registry
+# (subject <tópico>-value, compatibilidade BACKWARD).
+# schema: null = tópico criado agora, schema registrado na fase em que o produtor nascer.
+# Chave de partição: transfer_id ou case_id, para manter a ordem por transação.
+envelope: envelope.schema.json
+topics:
+  - name: platform.smoke_test
+    partitions: 3
+    schema: platform.smoke_test.schema.json
+    note: evento de teste da fundação
+  - name: pix.transfer.requested
+    partitions: 6
+    schema: null
+    note: fase 1 (core)
+  - name: fraud.evaluated
+    partitions: 6
+    schema: null
+    note: fase 1 (antifraude)
+  - name: pix.transfer.decided
+    partitions: 6
+    schema: null
+    note: fase 1 (core, via outbox)
+  - name: case.opened
+    partitions: 6
+    schema: null
+    note: fase 3 (casos)
+  - name: case.decided
+    partitions: 6
+    schema: null
+    note: fase 3 (casos)
+  - name: med.requested
+    partitions: 6
+    schema: null
+    note: fase 3 (execução do MED)
+  - name: agent.action
+    partitions: 6
+    schema: null
+    note: fase 5 (agente)
+  - name: audit.recorded
+    partitions: 3
+    schema: null
+    note: auditoria (monitoramento)
+  - name: dlq.audit
+    partitions: 1
+    schema: null
+    note: eventos que a auditoria não conseguiu validar ou gravar (com o erro nos headers)

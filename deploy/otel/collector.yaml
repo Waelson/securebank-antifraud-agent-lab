@@ -1,0 +1,120 @@
+# OTel Collector: recebe OTLP de todos os serviços, remove atributos fora da lista
+# permitida (LGPD: spans nunca levam CPF, nome, conta ou chave PIX) e envia os traces ao
+# Jaeger e as métricas ao Prometheus (Grafana).
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  # Lista permitida de atributos de span. Qualquer outra chave é apagada, e valores que
+  # pareçam CPF, CNPJ, e-mail ou telefone são mascarados mesmo nas chaves permitidas.
+  redaction/lgpd:
+    allow_all_keys: false
+    allowed_keys:
+      # Resource (o processador também filtra os atributos do resource)
+      - service.name
+      - service.version
+      - service.namespace
+      - deployment.environment
+      - deployment.environment.name
+      - telemetry.sdk.name
+      - telemetry.sdk.language
+      - telemetry.sdk.version
+      # HTTP (semconv)
+      - http.request.method
+      - http.response.status_code
+      - http.route
+      - url.path
+      - url.scheme
+      - url.full
+      - server.address
+      - server.port
+      - network.protocol.version
+      - network.peer.address
+      - network.peer.port
+      - client.address
+      - user_agent.original
+      # Kafka
+      - messaging.system
+      - messaging.operation.type
+      - messaging.destination.name
+      - messaging.destination.partition.id
+      - messaging.consumer.group.name
+      - messaging.message.id
+      - messaging.kafka.offset
+      - event.type
+      # Banco (texto do SQL sem parâmetros)
+      - db.system
+      - db.system.name
+      - db.namespace
+      - db.operation.name
+      - db.query.text
+      - db.statement
+      - db.operation
+      - db.sql.table
+      - pgx.operation.type
+      - pgx.prepared_statement_name
+      # Segurança e decisões
+      - auth.result
+      - enduser.azp
+      - actor.type
+      - vault.path
+      - opa.allow
+      - opa.deny
+      - opa.revision
+      # Domínio (só IDs internos e versões)
+      - simulation_run_id
+      - scenario_id
+      - transfer_id
+      - case_id
+      - decision
+      - score
+      - model_version
+      - policy_version
+      - agent_version
+      - prompt_version
+      # Erros
+      - error
+      - error.type
+      - exception.type
+      - exception.message
+      - exception.stacktrace
+      - otel.status_code
+      - otel.status_description
+      - otel.scope.name
+    blocked_values:
+      - '\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b'               # CPF
+      - '\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b'        # CNPJ
+      - '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' # e-mail
+      - '\+?55\s?\(?\d{2}\)?\s?9?\d{4}-?\d{4}'           # telefone BR
+    summary: info
+  batch:
+    timeout: 1s
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls: { insecure: true }
+  prometheus:
+    endpoint: 0.0.0.0:8889   # o serviço vira o label job
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, redaction/lgpd, batch]
+      exporters: [otlp/jaeger]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]

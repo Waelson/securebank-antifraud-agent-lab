@@ -1,0 +1,29 @@
+# Workspace Python (uv). ML (fase 2) e agente (fase 5) entram como novos membros.
+[project]
+name = "securebank-workspace"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["python/securebank-common"]
+
+[tool.uv.sources]
+securebank-common = { workspace = true }
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8", "securebank-common"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["python"]

@@ -1,0 +1,11 @@
+{
+  "event_id": "7d0c6f6e-3a7b-4c5e-9f39-1f2a0c6e7b11",
+  "event_type": "platform.smoke_test",
+  "schema_version": "1.0",
+  "occurred_at": "2026-12-20T15:30:00Z",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "simulation_run_id": null,
+  "producer": "smoke-test",
+  "actor": { "type": "service", "id": "lab-smoke" },
+  "data": { "message": "olá auditoria" }
+}
