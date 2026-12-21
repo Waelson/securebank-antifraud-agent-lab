@@ -1,0 +1,72 @@
+openapi: 3.1.0
+info:
+  title: Serviço de execução do MED
+  version: 1.0.0
+  description: |
+    Único serviço com credencial para pedir MED ao SPI simulado. Na fase 3 só aceita o caminho
+    do analista (N2 ou supervisor): busca os fatos do caso na API de casos e a liquidação no core,
+    reavalia a política analista.acoes no OPA embutido e, se permitido, pede a devolução ao SPI.
+    Todo pedido (executado, negado ou com falha) vira med.requested. Token com aud=api-med.
+servers:
+  - url: http://execucao-med:8080
+security:
+  - bearer: []
+paths:
+  /med/requests:
+    post:
+      operationId: requestMED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [case_id, justification]
+              properties:
+                case_id: { type: string, format: uuid }
+                justification: { type: string }
+                typology: { type: [string, "null"] }
+      responses:
+        "200":
+          description: MED executado (idempotente por caso; replayed=true se já tinha sido)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MEDRequest" }
+        "403":
+          description: Negado pela política
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MEDRequest" }
+        "502": { description: Casos, core ou SPI indisponíveis }
+    get:
+      operationId: listMED
+      parameters:
+        - { name: case_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Pedidos de MED do caso
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/MEDRequest" } }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    MEDRequest:
+      type: object
+      required: [med_request_id, case_id, status]
+      properties:
+        med_request_id: { type: string, format: uuid }
+        case_id: { type: string, format: uuid }
+        transfer_id: { type: string, format: uuid }
+        status: { type: string, enum: [executed, denied, failed] }
+        protocol: { type: [string, "null"], examples: [MED-20261221-000001] }
+        e2e_id: { type: [string, "null"] }
+        amount_cents: { type: [integer, "null"] }
+        deny: { type: array, items: { type: string } }
+        policy_revision: { type: string }
+        error: { type: [string, "null"] }
+        replayed: { type: boolean }

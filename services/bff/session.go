@@ -17,6 +17,7 @@ type Session struct {
 	Name      string
 	Roles     []string
 	IDToken   string
+	AuthTime  int64 // auth_time do último login com MFA (step-up renova)
 	src       oauth2.TokenSource
 	ExpiresAt time.Time // fim da sessão (refresh token)
 	mu        sync.Mutex
@@ -31,6 +32,20 @@ func (s *Session) AccessToken() (string, error) {
 		return "", err
 	}
 	return t.AccessToken, nil
+}
+
+// Replace troca os tokens da sessão depois de um step-up de MFA.
+func (s *Session) Replace(src oauth2.TokenSource, idToken string, roles []string, authTime int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.src, s.IDToken, s.Roles, s.AuthTime = src, idToken, roles, authTime
+}
+
+// Snapshot lê os papéis e o auth_time com a trava da sessão.
+func (s *Session) Snapshot() ([]string, int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Roles, s.AuthTime
 }
 
 // Sessions é o armazenamento em memória (reiniciar o BFF pede login de novo).

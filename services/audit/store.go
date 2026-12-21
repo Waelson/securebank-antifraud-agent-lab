@@ -165,6 +165,7 @@ func scanRecord(row pgx.Row) (*Record, error) {
 // Filter da consulta.
 type Filter struct {
 	TraceID, CaseID, Actor, EventType, SimulationRunID string
+	TransferID                                         string // data.transfer_id (índice de expressão)
 	AfterSeq                                           int64
 	Limit                                              int
 }
@@ -183,6 +184,7 @@ func (s *Store) Count(ctx context.Context, f Filter) (int64, error) {
 	add("actor_id", f.Actor)
 	add("event_type", f.EventType)
 	add("simulation_run_id", f.SimulationRunID)
+	add("(payload->'data'->>'transfer_id')", f.TransferID)
 	var n int64
 	err := s.db.QueryRow(ctx, "SELECT count(*) FROM audit_records WHERE "+strings.Join(where, " AND "), args...).Scan(&n)
 	return n, err
@@ -203,6 +205,7 @@ func (s *Store) Query(ctx context.Context, f Filter) ([]*Record, error) {
 	add("actor_id", f.Actor)
 	add("event_type", f.EventType)
 	add("simulation_run_id", f.SimulationRunID)
+	add("(payload->'data'->>'transfer_id')", f.TransferID)
 	args = append(args, f.Limit)
 	q := fmt.Sprintf(`SELECT %s FROM audit_records WHERE %s ORDER BY seq LIMIT $%d`,
 		selectCols, strings.Join(where, " AND "), len(args))

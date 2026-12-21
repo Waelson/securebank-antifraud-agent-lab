@@ -1,0 +1,388 @@
+openapi: 3.1.0
+info:
+  title: API de casos
+  version: 1.0.0
+  description: |
+    Casos de fraude abertos a partir de pix.transfer.decided (APPROVED_FLAGGED, STEP_UP e BLOCKED).
+    Fila priorizada, atribuição, escalonamento, decisão com justificativa e pedido de MED pelo
+    analista. Toda ação passa pela política analista.acoes (OPA embutido); uma negação devolve
+    403 com os motivos e fica registrada no caso (case.updated action_denied) e na auditoria.
+    Token de usuário com aud=api-casos (via BFF da análise).
+servers:
+  - url: http://casos:8080
+security:
+  - bearer: []
+paths:
+  /cases:
+    get:
+      operationId: listCases
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [queue, mine, unassigned, escalated, decided, all], default: queue }
+        - { name: segment, in: query, schema: { type: string, enum: [varejo, alta_renda, pj] } }
+        - { name: decision, in: query, schema: { type: string, enum: [APPROVED_FLAGGED, STEP_UP, BLOCKED] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Casos, do mais prioritário (score x valor) para o menos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/CaseListItem" } }
+                  limit: { type: integer }
+                  offset: { type: integer }
+                  counts: { type: object, additionalProperties: { type: integer } }
+  /cases/{case_id}:
+    get:
+      operationId: getCase
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      responses:
+        "200":
+          description: Tela do caso (contexto, evidências, ações permitidas pela política)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CaseDetail" }
+        "404": { description: Caso não encontrado }
+  /cases/{case_id}/audit:
+    get:
+      operationId: getCaseAudit
+      summary: Trilha de auditoria do caso (registros da auditoria central por case_id e transfer_id)
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      responses:
+        "200":
+          description: Registros em ordem de chegada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count: { type: integer }
+                  records: { type: array, items: { $ref: "#/components/schemas/AuditRecord" } }
+  /cases/{case_id}/assign:
+    post:
+      operationId: assignCase
+      summary: Assumir o caso (sem corpo) ou reatribuir (supervisor, com assignee e justificativa)
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                assignee: { type: string }
+                justification: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Case" }
+        "403": { $ref: "#/components/responses/Denied" }
+  /cases/{case_id}/escalate:
+    post:
+      operationId: escalateCase
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justification]
+              properties:
+                justification: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Case" }
+        "403": { $ref: "#/components/responses/Denied" }
+  /cases/{case_id}/decision:
+    post:
+      operationId: decideCase
+      summary: Decidir o caso (fraude ou legítima); emite case.decided, que vira rótulo de treino
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome, justification]
+              properties:
+                outcome: { type: string, enum: [fraud, legitimate] }
+                typology: { $ref: "#/components/schemas/Typology" }
+                justification: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Case" }
+        "403": { $ref: "#/components/responses/Denied" }
+  /cases/{case_id}/med:
+    post:
+      operationId: requestCaseMED
+      summary: Pedir MED pelo caminho do analista (exige MFA recente; o serviço de execução reavalia)
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justification]
+              properties:
+                justification: { type: string }
+                typology: { $ref: "#/components/schemas/Typology" }
+      responses:
+        "200":
+          description: MED executado; o caso fica decidido como fraude com o protocolo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  case: { $ref: "#/components/schemas/Case" }
+                  med: { $ref: "#/components/schemas/MEDRequest" }
+        "403": { $ref: "#/components/responses/Denied" }
+        "502": { description: Serviço de execução do MED ou SPI indisponível }
+  /cases/{case_id}/facts:
+    get:
+      operationId: getCaseFacts
+      summary: Fatos do caso para a política (só o client servico-med)
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      responses:
+        "200":
+          description: Caso e fatos usados no input do OPA
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  case: { $ref: "#/components/schemas/Case" }
+                  facts: { type: object, additionalProperties: true }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    CaseID: { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Case:
+      description: Caso atualizado
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Case" }
+    Denied:
+      description: Negado pela política (motivos registrados no caso e na auditoria)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Denied" }
+  schemas:
+    Typology:
+      type: [string, "null"]
+      enum: [conta_laranja, falsa_central, account_takeover, falso_parente, outra, null]
+    Case:
+      type: object
+      required: [case_id, case_number, transfer_id, customer_id, segment, amount_cents, decision, status, priority, opened_at, sla_due_at]
+      properties:
+        case_id: { type: string, format: uuid }
+        case_number: { type: string, examples: [FR-000123] }
+        transfer_id: { type: string, format: uuid }
+        customer_id: { type: string }
+        segment: { type: string, enum: [varejo, alta_renda, pj] }
+        amount_cents: { type: integer }
+        decision: { type: string, enum: [APPROVED_FLAGGED, STEP_UP, BLOCKED] }
+        final_status: { type: string }
+        score: { type: [number, "null"] }
+        model_version: { type: [string, "null"] }
+        fraud_policy_version: { type: [string, "null"] }
+        priority: { type: number }
+        status: { type: string, enum: [open, assigned, escalated, decided] }
+        assignee: { type: [string, "null"] }
+        outcome: { type: [string, "null"], enum: [fraud, legitimate, null] }
+        typology: { $ref: "#/components/schemas/Typology" }
+        justification: { type: [string, "null"] }
+        decided_by: { type: [string, "null"] }
+        decided_at: { type: [string, "null"], format: date-time }
+        policy_revision: { type: [string, "null"] }
+        med_status: { type: [string, "null"], enum: [executed, denied, failed, null] }
+        med_protocol: { type: [string, "null"] }
+        trace_id: { type: [string, "null"] }
+        opened_at: { type: string, format: date-time }
+        sla_due_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CaseListItem:
+      allOf:
+        - $ref: "#/components/schemas/Case"
+        - type: object
+          properties:
+            destination_masked: { type: [string, "null"] }
+    PolicyDecision:
+      type: object
+      required: [allow, deny]
+      properties:
+        allow: { type: boolean }
+        deny: { type: array, items: { type: string } }
+        package: { type: string }
+        revision: { type: string }
+    Denied:
+      type: object
+      required: [error, deny]
+      properties:
+        error: { type: string, const: policy_denied }
+        message: { type: string }
+        deny: { type: array, items: { type: string } }
+        policy_revision: { type: string }
+    Reason:
+      type: object
+      properties:
+        feature: { type: string }
+        value: {}
+        contribution: { type: number, description: Contribuição SHAP para o score }
+    Transfer:
+      type: object
+      properties:
+        transfer_id: { type: string, format: uuid }
+        amount_cents: { type: integer }
+        requested_at: { type: [string, "null"], format: date-time }
+        device_id: { type: [string, "null"] }
+        decision: { type: [string, "null"] }
+        final_status: { type: [string, "null"] }
+        score: { type: [number, "null"] }
+        model_version: { type: [string, "null"] }
+        fraud_policy_version: { type: [string, "null"] }
+        reasons: { type: [array, "null"], items: { $ref: "#/components/schemas/Reason" } }
+        rules_hit: { type: [array, "null"], items: { type: string } }
+        step_up_result: { type: [string, "null"] }
+        trace_id: { type: [string, "null"] }
+        simulation_run_id: { type: [string, "null"] }
+        destination_masked: { type: [string, "null"] }
+        account_created_at: { type: [string, "null"], format: date-time }
+    Customer:
+      type: object
+      properties:
+        customer_id: { type: string }
+        segment: { type: string }
+        account_created_at: { type: [string, "null"], format: date-time }
+        transfers_30d: { type: integer }
+        avg_amount_cents: { type: [number, "null"] }
+        distinct_payees: { type: integer }
+        first_seen: { type: [string, "null"], format: date-time }
+        device_seen_before: { type: boolean }
+        payee_seen_before: { type: boolean }
+        other_open_cases: { type: integer }
+        confirmed_fraud_cases: { type: integer }
+    Recipient:
+      type: object
+      properties:
+        key_masked: { type: string }
+        key_type: { type: [string, "null"] }
+        ispb: { type: [string, "null"] }
+        holder_type: { type: [string, "null"] }
+        key_created_at: { type: [string, "null"], format: date-time }
+        key_age_days: { type: [number, "null"] }
+        flagged: { type: [boolean, "null"] }
+        received_24h: { type: integer }
+        received_24h_cents: { type: integer }
+        distinct_senders: { type: integer }
+        cases_open: { type: integer }
+        cases_fraud: { type: integer }
+    TimelineItem:
+      type: object
+      properties:
+        transfer_id: { type: string, format: uuid }
+        requested_at: { type: string, format: date-time }
+        amount_cents: { type: integer }
+        decision: { type: [string, "null"] }
+        destination_masked: { type: string }
+        is_case_transfer: { type: boolean }
+    Graph:
+      type: object
+      required: [nodes, edges]
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [id, kind, label, role, fraud]
+            properties:
+              id: { type: string }
+              kind: { type: string, enum: [customer, recipient, device] }
+              label: { type: string }
+              role: { type: string, enum: [case, related] }
+              fraud: { type: boolean }
+        edges:
+          type: array
+          items:
+            type: object
+            required: [from, to, kind, count]
+            properties:
+              from: { type: string }
+              to: { type: string }
+              kind: { type: string, enum: [pix, device] }
+              count: { type: integer }
+    SimilarCase:
+      type: object
+      properties:
+        case_id: { type: string, format: uuid }
+        case_number: { type: string }
+        link: { type: string, description: mesma chave, mesmo aparelho ou mesmo cliente }
+        status: { type: string }
+        outcome: { type: [string, "null"] }
+        typology: { type: [string, "null"] }
+        score: { type: [number, "null"] }
+        amount_cents: { type: integer }
+    CaseEvent:
+      type: object
+      properties:
+        id: { type: integer }
+        action: { type: string }
+        actor: { type: string }
+        detail: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    CaseDetail:
+      type: object
+      properties:
+        case: { $ref: "#/components/schemas/Case" }
+        transfer: { $ref: "#/components/schemas/Transfer" }
+        customer: { $ref: "#/components/schemas/Customer" }
+        recipient: { $ref: "#/components/schemas/Recipient" }
+        timeline: { type: array, items: { $ref: "#/components/schemas/TimelineItem" } }
+        graph: { $ref: "#/components/schemas/Graph" }
+        similar_cases: { type: array, items: { $ref: "#/components/schemas/SimilarCase" } }
+        events: { type: array, items: { $ref: "#/components/schemas/CaseEvent" } }
+        actions:
+          type: object
+          description: Avaliação prévia da política para cada ação da tela (assign, decide_legit, decide_fraud, escalate, request_med, reassign_other)
+          additionalProperties: { $ref: "#/components/schemas/PolicyDecision" }
+        policy_revision: { type: string }
+    MEDRequest:
+      type: object
+      required: [med_request_id, case_id, status]
+      properties:
+        med_request_id: { type: string, format: uuid }
+        case_id: { type: string, format: uuid }
+        transfer_id: { type: string, format: uuid }
+        status: { type: string, enum: [executed, denied, failed] }
+        protocol: { type: [string, "null"], examples: [MED-20261221-000001] }
+        e2e_id: { type: [string, "null"] }
+        amount_cents: { type: [integer, "null"] }
+        deny: { type: array, items: { type: string } }
+        policy_revision: { type: string }
+        error: { type: [string, "null"] }
+        replayed: { type: boolean }
+    AuditRecord:
+      type: object
+      properties:
+        seq: { type: integer }
+        record_id: { type: string }
+        source_event_id: { type: string }
+        event_type: { type: string }
+        topic: { type: string }
+        producer: { type: string }
+        occurred_at: { type: string, format: date-time }
+        recorded_at: { type: string, format: date-time }
+        trace_id: { type: string }
+        case_id: { type: [string, "null"] }
+        actor_type: { type: [string, "null"] }
+        actor_id: { type: [string, "null"] }
+        acting_for: { type: [string, "null"] }
+        model_version: { type: [string, "null"] }
+        policy_version: { type: [string, "null"] }
+        payload: { type: object, additionalProperties: true }
+        prev_hash: { type: string }
+        hash: { type: string }

@@ -68,6 +68,38 @@ paths:
               schema: { $ref: "#/components/schemas/Settlement" }
         "404": { description: Não encontrada }
         "422": { description: Valor acima do liquidado }
+  /spi/med/requests:
+    post:
+      operationId: requestMED
+      summary: MED por fraude (só o client servico-med); devolve o que restar da liquidação
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [e2e_id, case_id, reason]
+              properties:
+                e2e_id: { type: string }
+                case_id: { type: string, format: uuid }
+                reason: { type: string, const: fraude }
+      responses:
+        "200":
+          description: MED registrado (idempotente por e2e_id)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  protocol: { type: string, examples: [MED-20261221-000001] }
+                  e2e_id: { type: string }
+                  case_id: { type: string, format: uuid }
+                  status: { type: string, const: ACCEPTED }
+                  returned_cents: { type: integer }
+                  requested_at: { type: string, format: date-time }
+        "403": { description: Client sem permissão }
+        "404": { description: Liquidação não encontrada }
+        "422": { description: Nada a devolver }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }

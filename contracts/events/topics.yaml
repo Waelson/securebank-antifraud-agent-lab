@@ -31,16 +31,24 @@ topics:
     note: simulador, fim, parada ou descarte de uma execução (auditado)
   - name: case.opened
     partitions: 6
-    schema: null
-    note: fase 3 (casos)
+    schema: case.opened.schema.json
+    note: API de casos, via outbox, ao abrir um caso (um por transferência marcada, com step-up ou bloqueada)
+  - name: case.updated
+    partitions: 6
+    schema: case.updated.schema.json
+    note: API de casos, via outbox; atribuição, escalonamento e ações negadas pelo OPA
   - name: case.decided
     partitions: 6
-    schema: null
-    note: fase 3 (casos)
+    schema: case.decided.schema.json
+    note: API de casos, via outbox; decisão do analista (vira rótulo de treino)
   - name: med.requested
     partitions: 6
-    schema: null
-    note: fase 3 (execução do MED)
+    schema: med.requested.schema.json
+    note: execução do MED (ou API de casos, quando o OPA nega antes), via outbox
+  - name: policy.config_changed
+    partitions: 1
+    schema: policy.config_changed.schema.json
+    note: bundle-server, via outbox; data.config proposto, aprovado ou rejeitado (quatro olhos)
   - name: agent.action
     partitions: 6
     schema: null

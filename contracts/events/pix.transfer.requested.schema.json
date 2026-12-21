@@ -29,7 +29,22 @@
               "properties": { "lat": { "type": "number" }, "lon": { "type": "number" } }
             },
             "scenario_id": { "type": ["string", "null"], "maxLength": 100 },
-            "requested_at": { "type": "string", "format": "date-time", "description": "Momento da transação. No simulador pode ser o relógio simulado." }
+            "requested_at": { "type": "string", "format": "date-time", "description": "Momento da transação. No simulador pode ser o relógio simulado." },
+            "account_created_at": { "type": "string", "format": "date-time", "description": "Desde 1.1: abertura da conta de origem (feature de idade da conta)." },
+            "destination": {
+              "type": "object",
+              "description": "Desde 1.1: a chave de destino como o DICT simulado a descreve, igual ao destination do /fraud/evaluate. Serve à rotulagem offline (fase 3) e ao grafo da tela do caso.",
+              "additionalProperties": false,
+              "required": ["pix_key", "key_type", "ispb", "holder_type", "key_created_at", "flagged"],
+              "properties": {
+                "pix_key": { "type": "string", "minLength": 1, "maxLength": 77 },
+                "key_type": { "type": "string" },
+                "ispb": { "type": "string" },
+                "holder_type": { "type": "string", "enum": ["pf", "pj"] },
+                "key_created_at": { "type": "string", "format": "date-time" },
+                "flagged": { "type": "boolean" }
+              }
+            }
           }
         }
       }

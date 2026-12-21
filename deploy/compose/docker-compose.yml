@@ -1,4 +1,5 @@
-# SecureBank Antifraude: fundação, fase 1 (core e simulador) e fase 2 (motor com ML).
+# SecureBank Antifraude: fundação, fase 1 (core e simulador), fase 2 (motor com ML) e
+# fase 3 (análise de fraude: casos, política do analista, MED pelo analista).
 #
 #   make env   gera o .env com segredos aleatórios (fora do Git)
 #   make up    sobe tudo, na ordem, e espera ficar saudável
@@ -21,7 +22,7 @@ x-ml-build: &ml-build
 
 networks:
   borda: {}            # navegador -> UIs, BFFs, Keycloak, Jaeger, Grafana
-  plataforma: {}       # Keycloak, Vault (e, nas próximas fases, bundles do OPA)
+  plataforma: {}       # Keycloak, Vault e o servidor de bundles do OPA (fase 3)
   app: {}              # APIs e serviços de negócio
   dados:
     internal: true     # bancos, Kafka, Schema Registry, Redis: sem saída nem porta no host
@@ -165,6 +166,13 @@ services:
       KC_SECRET_ANTIFRAUDE: ${KC_SECRET_ANTIFRAUDE}
       KC_SECRET_SIMULADOR: ${KC_SECRET_SIMULADOR}
       KC_SECRET_BFF_SIMULADOR: ${KC_SECRET_BFF_SIMULADOR}
+      KC_SECRET_BFF_ANALISE: ${KC_SECRET_BFF_ANALISE}
+      KC_SECRET_CASOS: ${KC_SECRET_CASOS:?rode make env}
+      KC_SECRET_SERVICO_MED: ${KC_SECRET_SERVICO_MED}
+      KC_SECRET_LAB_ANALISTA: ${KC_SECRET_LAB_ANALISTA:?rode make env}
+      KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD:?rode make env}
+      KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET:?rode make env}
+      BUNDLE_SIGNING_KEY: ${BUNDLE_SIGNING_KEY:?rode make env}
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
@@ -205,6 +213,10 @@ services:
       KC_SECRET_AGENTE_INVESTIGADOR: ${KC_SECRET_AGENTE_INVESTIGADOR}
       KC_SECRET_AGENTE_ASSISTENTE: ${KC_SECRET_AGENTE_ASSISTENTE}
       KC_SECRET_LAB_SMOKE: ${KC_SECRET_LAB_SMOKE}
+      KC_SECRET_CASOS: ${KC_SECRET_CASOS}
+      KC_SECRET_LAB_ANALISTA: ${KC_SECRET_LAB_ANALISTA}
+      KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD}
+      KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET}
     volumes:
       - ../keycloak/realm-securebank.json:/opt/keycloak/data/import/realm-securebank.json:ro
     ports:
@@ -263,6 +275,10 @@ services:
       KC_SECRET_AGENTE_INVESTIGADOR: ${KC_SECRET_AGENTE_INVESTIGADOR}
       KC_SECRET_AGENTE_ASSISTENTE: ${KC_SECRET_AGENTE_ASSISTENTE}
       KC_SECRET_LAB_SMOKE: ${KC_SECRET_LAB_SMOKE}
+      KC_SECRET_CASOS: ${KC_SECRET_CASOS}
+      KC_SECRET_LAB_ANALISTA: ${KC_SECRET_LAB_ANALISTA}
+      KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD}
+      KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET}
     volumes:
       - ../keycloak/realm-securebank.json:/realm/realm-securebank.json:ro
     networks: [plataforma]
@@ -326,6 +342,63 @@ services:
     networks: [plataforma, dados]
     restart: "no"
 
+  politicas-migrate:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/policy }
+    image: securebank/politicas:dev
+    command: ["migrate"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully }
+    environment:
+      VAULT_ADDR: http://vault:8200
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: politicas-migrate }
+    networks: [plataforma, dados]
+    restart: "no"
+
+  casos-migrate:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/cases }
+    image: securebank/casos:dev
+    command: ["migrate"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully }
+    environment:
+      VAULT_ADDR: http://vault:8200
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: casos-migrate }
+    networks: [plataforma, dados]
+    restart: "no"
+
+  med-migrate:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/med }
+    image: securebank/med:dev
+    command: ["migrate"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully }
+    environment:
+      VAULT_ADDR: http://vault:8200
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: med-migrate }
+    networks: [plataforma, dados]
+    restart: "no"
+
   # ---------------------------------------------------------------- serviços de negócio
   audit:
     image: securebank/audit:dev
@@ -343,7 +416,7 @@ services:
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
       OIDC_AUDIENCE: api-auditoria
       AUDIT_VERIFY_INTERVAL: 1m
-      AUDIT_TOPICS_REGEX: ^(platform|pix|fraud|case|med|agent|simulation)\..+
+      AUDIT_TOPICS_REGEX: ^(platform|pix|fraud|case|med|policy|agent|simulation)\..+
       GOMEMLIMIT: 100MiB
     volumes:
       - type: volume
@@ -629,6 +702,155 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # ---------------------------------------------------------------- fase 3: análise de fraude
+  # Servidor de bundles do OPA: Rego do Git (policies/, dentro da imagem) + data.config do
+  # Postgres, com quatro olhos para mudar. Bundles assinados; os serviços baixam a cada 5 s.
+  politicas:
+    image: securebank/politicas:dev
+    command: ["serve"]
+    depends_on:
+      politicas-migrate: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: politicas
+      VAULT_ADDR: http://vault:8200
+      KAFKA_BROKERS: kafka:9092
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      BUNDLE_CLIENTS: casos,servico-med
+      GOMEMLIMIT: 40MiB
+    mem_limit: 64m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: politicas }
+    networks: [app, plataforma, dados, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # API de casos: abre casos a partir de pix.transfer.decided, fila, decisão, MED pelo analista.
+  casos:
+    image: securebank/casos:dev
+    command: ["serve"]
+    depends_on:
+      casos-migrate: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      politicas: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: casos
+      VAULT_ADDR: http://vault:8200
+      KAFKA_BROKERS: kafka:9092
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      BUNDLE_URL: http://politicas:8080/bundles/analista.tar.gz
+      MED_URL: http://execucao-med:8080
+      AUDIT_URL: http://audit:8080
+      GOMEMLIMIT: 64MiB
+    mem_limit: 112m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: casos }
+    networks: [app, dados, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # Serviço de execução do MED: único com a credencial que o SPI aceita para MED.
+  execucao-med:
+    image: securebank/med:dev
+    command: ["serve"]
+    depends_on:
+      med-migrate: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      politicas: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: execucao-med
+      VAULT_ADDR: http://vault:8200
+      KAFKA_BROKERS: kafka:9092
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      BUNDLE_URL: http://politicas:8080/bundles/analista.tar.gz
+      CASES_URL: http://casos:8080
+      CORE_URL: http://core:8080
+      SPI_URL: http://spi:8080
+      GOMEMLIMIT: 40MiB
+    mem_limit: 64m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: med }
+    networks: [app, dados, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # BFF + UI da análise: http://localhost:5173 (ana.n1, bruno.n2, carla.supervisora...).
+  bff-analise:
+    build:
+      context: ../..
+      dockerfile: services/bff/Dockerfile
+      args: { UI: analise }
+    image: securebank/bff-analise:dev
+    command: ["serve"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      casos: { condition: service_started }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: bff-analise
+      VAULT_ADDR: http://vault:8200
+      VAULT_KEYCLOAK_SECRET: bff-analise/keycloak
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      PUBLIC_URL: http://localhost:5173
+      UPSTREAM_URL: http://casos:8080
+      UPSTREAM_ROUTES: policy=http://politicas:8080
+      REQUIRED_ROLE: analista_n1,analista_n2,supervisor,gestor_risco,auditor
+      GOMEMLIMIT: 48MiB
+    mem_limit: 96m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: bff-analise }
+    ports:
+      - "127.0.0.1:5173:8080"   # UI da análise: http://localhost:5173
+    networks: [borda, plataforma, app, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   # ---------------------------------------------------------------- observabilidade
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.167.0
@@ -643,7 +865,7 @@ services:
     image: jaegertracing/jaeger:2.23.0
     command: ["--config=/etc/jaeger/config.yaml"]
     environment:
-      JAEGER_MAX_TRACES: "4000"   # memória limitada (ver deploy/jaeger/config.yaml)
+      JAEGER_MAX_TRACES: "3000"   # memória limitada (fase 3: 4000 -> 3000 para caber os serviços novos) (ver deploy/jaeger/config.yaml)
     volumes:
       - ../jaeger/config.yaml:/etc/jaeger/config.yaml:ro
     mem_limit: 512m
@@ -677,7 +899,8 @@ services:
     networks: [observabilidade, borda]
 
   # ---------------------------------------------------------------- ferramentas (make smoke)
-  # Comparador champion x challenger (make ml-compare RUN=<simulation_run_id>).
+  # Comparador champion x challenger (make ml-compare RUN=<simulation_run_id>) e rotulagem
+  # (make ml-labels: case.decided -> /data/dataset-live.jsonl.gz, no mesmo volume do treino).
   ml-compare:
     profiles: [tools]
     image: securebank/ml:dev
@@ -686,6 +909,8 @@ services:
       KAFKA_BROKERS: kafka:9092
       FRAUD_BANDS_FILE: /app/services/fraud/bands.json
       SCENARIOS_DIR: /app/services/simulator/scenarios
+    volumes:
+      - ml-data:/data
     networks: [app, dados]
 
   smoke:
@@ -704,6 +929,8 @@ services:
       MLFLOW_URL: http://mlflow:5000
       ML_URL: http://ml-inferencia:8080
       JAEGER_URL: http://jaeger:16686
+      CASES_URL: http://casos:8080
+      POLICY_URL: http://politicas:8080
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
     volumes:
       - type: volume

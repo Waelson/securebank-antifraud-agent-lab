@@ -136,7 +136,7 @@ func serve(ctx context.Context) error {
 	consumer, err := kafkax.NewConsumer(kafkax.ConsumerConfig{
 		Brokers:      brokers,
 		Group:        "auditoria",
-		Topics:       []string{config.String("AUDIT_TOPICS_REGEX", `^(platform|pix|fraud|case|med|agent)\..+`)},
+		Topics:       []string{config.String("AUDIT_TOPICS_REGEX", `^(platform|pix|fraud|case|med|policy|agent|simulation)\..+`)},
 		TopicsRegex:  true,
 		DLQTopic:     "dlq.audit",
 		ResetToStart: true,
@@ -199,8 +199,16 @@ func serve(ctx context.Context) error {
 		"kafka":    consumer.Ping,
 	})
 	protect := verifier.Middleware("auditor")
-	mux.Handle("GET /audit/records", protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// Fase 3: quem analisa casos lê a trilha de um caso ou de uma transferência (a tela do
+	// caso). A consulta livre, a contagem e a verificação da cadeia continuam só do auditor.
+	caseReaders := []string{"analista_n1", "analista_n2", "supervisor", "gestor_risco"}
+	records := verifier.Middleware(append([]string{"auditor"}, caseReaders...)...)
+	mux.Handle("GET /audit/records", records(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if c, _ := auth.FromContext(r.Context()); !c.HasRole("auditor") && q.Get("case_id") == "" && q.Get("transfer_id") == "" {
+			httpx.Error(w, http.StatusForbidden, "forbidden", "sem o papel auditor, filtre por case_id ou transfer_id")
+			return
+		}
 		limit, _ := strconv.Atoi(q.Get("limit"))
 		if limit <= 0 || limit > 1000 {
 			limit = 100
@@ -209,7 +217,7 @@ func serve(ctx context.Context) error {
 		recs, err := store.Query(r.Context(), Filter{
 			TraceID: q.Get("trace_id"), CaseID: q.Get("case_id"), Actor: q.Get("actor"),
 			EventType: q.Get("event_type"), SimulationRunID: q.Get("simulation_run_id"),
-			AfterSeq: after, Limit: limit,
+			TransferID: q.Get("transfer_id"), AfterSeq: after, Limit: limit,
 		})
 		if err != nil {
 			httpx.Error(w, http.StatusInternalServerError, "internal", err.Error())
@@ -221,7 +229,7 @@ func serve(ctx context.Context) error {
 		q := r.URL.Query()
 		n, err := store.Count(r.Context(), Filter{
 			TraceID: q.Get("trace_id"), CaseID: q.Get("case_id"), Actor: q.Get("actor"),
-			EventType: q.Get("event_type"), SimulationRunID: q.Get("simulation_run_id"),
+			EventType: q.Get("event_type"), SimulationRunID: q.Get("simulation_run_id"), TransferID: q.Get("transfer_id"),
 		})
 		if err != nil {
 			httpx.Error(w, http.StatusInternalServerError, "internal", err.Error())

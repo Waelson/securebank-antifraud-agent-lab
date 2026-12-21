@@ -239,10 +239,14 @@ func (s *Service) reserve(ctx context.Context, tx pgx.Tx, clientID string, req C
 		return nil, err
 	}
 
-	env, err := kafkax.NewEnvelope(ctx, "pix.transfer.requested", "1.0", "core", map[string]any{
+	// 1.1: o evento leva também o que o antifraude recebe (dados da chave no DICT e idade
+	// da conta), para que o mesmo corpo do /fraud/evaluate possa ser refeito offline
+	// (rotulagem pela decisão do analista, fase 3) e para o grafo da tela do caso.
+	env, err := kafkax.NewEnvelope(ctx, "pix.transfer.requested", "1.1", "core", map[string]any{
 		"transfer_id": t.TransferID, "source_account_id": t.SourceAccountID, "customer_id": t.CustomerID,
 		"segment": t.Segment, "destination_pix_key": t.DestinationPixKey, "amount_cents": t.AmountCents,
 		"device_id": req.DeviceID, "geo": req.Geo, "scenario_id": req.ScenarioID, "requested_at": t.RequestedAt,
+		"account_created_at": r.accountCreatedAt.UTC(), "destination": r.destination,
 	})
 	if err != nil {
 		return nil, err

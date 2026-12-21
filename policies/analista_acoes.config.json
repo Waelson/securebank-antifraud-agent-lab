@@ -1,0 +1,7 @@
+{
+  "limite_med_n2_centavos": { "varejo": 500000, "alta_renda": 2000000, "pj": 5000000 },
+  "mfa_max_idade_s": 300,
+  "justificativa_min_caracteres": 15,
+  "med_analista_habilitado": true,
+  "vinculos": {}
+}

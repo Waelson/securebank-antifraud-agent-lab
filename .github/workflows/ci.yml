@@ -25,9 +25,9 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l contracts services | tee /dev/stderr)"
       - name: go vet
-        run: go vet ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/...
+        run: go vet ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/...
       - name: go test
-        run: go test -race ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/...
+        run: go test -race ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/...
 
   python:
     name: Python (lint e testes)
@@ -51,7 +51,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: tipos gerados do OpenAPI estão atualizados
-        run: pnpm --filter ./ui/simulador gen && git diff --exit-code ui/simulador/src/api/schema.d.ts
+        run: pnpm -r gen && git diff --exit-code ui/*/src/api/
       - run: pnpm -r build
 
   contracts:
@@ -70,11 +70,9 @@ jobs:
           version: latest
       - name: opa test
         run: |
-          if find policies -name '*.rego' | grep -q .; then
-            opa test policies -v
-          else
-            echo "nenhuma política ainda (entram na fase 3)"
-          fi
+          opa check --strict policies
+          opa fmt --list --fail policies
+          opa test policies -v
       - name: docker compose config
         run: ./scripts/gen-env.sh && docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env config -q
 
@@ -93,6 +91,8 @@ jobs:
         run: make check-fase1 N=2000
       - name: critério da fase 2 (champion no MLflow, decisões do modelo, p99 < 150 ms)
         run: make check-fase2 N=2000
+      - name: critério da fase 3 (casos, MED pelo N2, negação do N1, auditoria, quatro olhos)
+        run: make check-fase3
       - name: antifraude fora do ar -> NOT_EVALUATED aprovado
         run: make check-nao-avaliado
       - name: consumo de memória

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/policy.config_changed.schema.json",
+  "title": "PolicyConfigChanged",
+  "description": "Alteração do data.config de uma política com quatro olhos: proposta, aprovada (vira a versão ativa do bundle) ou rejeitada.",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "policy.config_changed"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bundle",
+            "config_id",
+            "status",
+            "proposed_by",
+            "justification"
+          ],
+          "properties": {
+            "bundle": {
+              "type": "string"
+            },
+            "config_id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "approved",
+                "rejected"
+              ]
+            },
+            "proposed_by": {
+              "type": "string"
+            },
+            "approved_by": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "justification": {
+              "type": "string"
+            },
+            "decision_note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "before": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "after": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

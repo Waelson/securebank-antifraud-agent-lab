@@ -2,7 +2,7 @@
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env
 
 .DEFAULT_GOAL := help
-.PHONY: help env up down clean ps logs smoke check-fase1 check-fase2 check-nao-avaliado seed stats test test-go test-py test-ui lint contracts ui vault-openai ml-train ml-promote ml-compare
+.PHONY: help env up down clean ps logs smoke check-fase1 check-fase2 check-fase3 check-nao-avaliado seed stats test test-go test-py test-ui lint contracts ui vault-openai ml-train ml-promote ml-compare ml-labels ml-train-live ui-analise
 
 help: ## lista os comandos
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-13s %s\n", $$1, $$2}'
@@ -19,7 +19,8 @@ up: env ## sobe tudo na ordem definida e espera ficar saudável (a 1a vez treina
 	@echo "Vault     http://localhost:8200                 (token VAULT_DEV_ROOT_TOKEN)"
 	@echo "Auditoria http://localhost:8090/audit/records   (exige token com o papel auditor)"
 	@echo "Simulador http://localhost:5174                 (fabio.operador / KC_TEST_USER_PASSWORD, com TOTP)"
-	@echo "MLflow    http://localhost:5000                 (experimento antifraude, modelo antifraude-xgb)"
+	@echo "MLflow    http://127.0.0.1:5000                 (experimento antifraude, modelo antifraude-xgb)"
+	@echo "Análise   http://localhost:5173                 (ana.n1, bruno.n2, carla.supervisora, diego.gestor; com TOTP)"
 	@echo
 	@echo "Próximo passo: make smoke"
 
@@ -45,6 +46,9 @@ check-fase1: ## critério da fase 1: execução de N transações (padrão 10000
 check-fase2: ## critério da fase 2: champion no MLflow, decisões do modelo e p99 < 150 ms (N transações)
 	$(COMPOSE) --profile tools run --rm --build smoke fase2 -n $(N)
 
+check-fase3: ## critério da fase 3: casos abertos, MED pelo N2, negação do N1, auditoria e data.config com quatro olhos
+	$(COMPOSE) --profile tools run --rm --build smoke fase3
+
 SEED ?= 7
 ml-train: ## treina um modelo novo (SEED=7 do Optuna/XGBoost) e registra como challenger: roda em shadow, não decide
 	$(COMPOSE) run --rm --build ml-train --alias challenger --seed $(SEED)
@@ -56,13 +60,19 @@ ml-compare: ## compara champion x challenger numa execução do simulador (ex.: 
 	@test -n "$(RUN)" || { echo "use: make ml-compare RUN=<simulation_run_id>"; exit 1; }
 	$(COMPOSE) --profile tools run --rm ml-compare compare --simulation-run-id $(RUN)
 
+ml-labels: ## rotulagem: case.decided (analista) + cenário do simulador -> /data/dataset-live.jsonl.gz
+	$(COMPOSE) --profile tools run --rm ml-compare labels
+
+ml-train-live: ## treina um challenger com o dataset rotulado ao vivo (make ml-labels antes)
+	$(COMPOSE) run --rm -e ML_DATASET=/data/dataset-live.jsonl.gz ml-train --alias challenger --seed $(SEED)
+
 check-nao-avaliado: ## para o antifraude, confere que o core aprova como NOT_EVALUATED e religa
 	$(COMPOSE) stop antifraude
 	$(COMPOSE) --profile tools run --rm --build smoke nao-avaliado; st=$$?; \
 	$(COMPOSE) start antifraude; exit $$st
 
 seed: ## roda de novo os jobs de preparação (Vault, realm, migrações, tópicos e schemas)
-	$(COMPOSE) up -d --force-recreate vault-init keycloak-sync contracts-init audit-migrate core-migrate simulator-migrate ml-train
+	$(COMPOSE) up -d --force-recreate vault-init keycloak-sync contracts-init audit-migrate core-migrate simulator-migrate politicas-migrate casos-migrate med-migrate ml-train
 
 stats: ## consumo de memória e CPU por container
 	@docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}'
@@ -71,7 +81,8 @@ vault-openai: ## grava a chave da OpenAI no Vault sem deixá-la no disco
 	@./scripts/vault-openai.sh
 
 GO_PKGS := ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... \
-	./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/...
+	./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... \
+	./services/cases/... ./services/med/... ./services/policy/...
 
 test: test-go test-py test-ui ## todos os testes
 
@@ -93,5 +104,9 @@ test-ui: ## checagem de tipos e build das UIs (React/TypeScript)
 ui: ## roda a UI do simulador em modo dev (Vite em :5180, API pelo BFF em :5174)
 	pnpm --filter ./ui/simulador dev
 
-contracts: ## valida os JSON Schemas e os exemplos
+ui-analise: ## roda a UI da análise em modo dev (Vite em :5181, API pelo BFF em :5173)
+	pnpm --filter ./ui/analise dev
+
+contracts: ## valida os JSON Schemas e os exemplos, e roda os testes das políticas (opa)
 	go test ./contracts/...
+	@command -v opa >/dev/null && opa test policies || echo "opa não instalado: pulei opa test policies"

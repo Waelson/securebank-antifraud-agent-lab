@@ -32,11 +32,24 @@ type Ledger struct {
 	rnd        *rand.Rand
 	max        int
 	order      []string
+	meds       map[string]*MED // por e2e_id: um MED por liquidação
+	medSeq     int
+}
+
+// MED é a notificação de infração (Mecanismo Especial de Devolução) simulada: o SPI
+// devolve o valor ainda disponível na conta do recebedor e responde com um protocolo.
+type MED struct {
+	Protocol      string    `json:"protocol"`
+	E2EID         string    `json:"e2e_id"`
+	CaseID        string    `json:"case_id"`
+	Status        string    `json:"status"` // ACCEPTED
+	ReturnedCents int64     `json:"returned_cents"`
+	RequestedAt   time.Time `json:"requested_at"`
 }
 
 func NewLedger(returnRate float64, seed uint64, max int) *Ledger {
 	return &Ledger{byTransfer: map[string]*Settlement{}, byE2E: map[string]*Settlement{}, returnRate: returnRate,
-		rnd: rand.New(rand.NewPCG(seed, seed^0x5b1)), max: max}
+		rnd: rand.New(rand.NewPCG(seed, seed^0x5b1)), max: max, meds: map[string]*MED{}}
 }
 
 // e2eID imita o formato do PIX: E + ISPB + data/hora + sufixo.
@@ -104,4 +117,37 @@ func (l *Ledger) Return(e2e string, amount int64, reason string) (*Settlement, e
 		s.Status = "RETURNED"
 	}
 	return s, nil
+}
+
+// ErrNothingToReturn: a liquidação já foi toda devolvida.
+var ErrNothingToReturn = errors.New("nada a devolver: liquidação já devolvida")
+
+// RequestMED registra o MED e devolve o que ainda não foi devolvido. Idempotente por
+// e2e_id: um segundo pedido recebe o mesmo protocolo.
+func (l *Ledger) RequestMED(e2e, caseID string, now time.Time) (*MED, error) {
+	l.mu.Lock()
+	if m, ok := l.meds[e2e]; ok {
+		l.mu.Unlock()
+		return m, nil
+	}
+	s, ok := l.byE2E[e2e]
+	if !ok {
+		l.mu.Unlock()
+		return nil, ErrNotFound
+	}
+	remaining := s.AmountCents - s.ReturnedCents
+	l.mu.Unlock()
+	if remaining <= 0 {
+		return nil, ErrNothingToReturn
+	}
+	if _, err := l.Return(e2e, remaining, "med_fraude"); err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.medSeq++
+	m := &MED{Protocol: fmt.Sprintf("MED-%s-%06d", now.UTC().Format("20060102"), l.medSeq), E2EID: e2e, CaseID: caseID,
+		Status: "ACCEPTED", ReturnedCents: remaining, RequestedAt: now.UTC()}
+	l.meds[e2e] = m
+	return m, nil
 }

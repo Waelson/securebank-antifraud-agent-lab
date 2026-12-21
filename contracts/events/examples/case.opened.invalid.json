@@ -1,0 +1,36 @@
+{
+  "event_id": "3c1f2a4b-5d6e-4f70-8a9b-0c1d2e3f4a5b",
+  "event_type": "case.opened",
+  "schema_version": "1.0",
+  "occurred_at": "2026-12-21T10:02:00.000Z",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "simulation_run_id": null,
+  "producer": "casos",
+  "actor": {
+    "type": "service",
+    "id": "casos"
+  },
+  "data": {
+    "case_id": "7d0c6f6e-3a7b-4c5e-9f39-1f2a0c6e7b11",
+    "case_number": "FR-000123",
+    "transfer_id": "8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+    "customer_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+    "segment": "varejo",
+    "decision": "APPROVED",
+    "final_status": "COMPLETED",
+    "score": 0.71,
+    "model_version": "antifraude-xgb/3",
+    "policy_version": "faixas-v2",
+    "reasons": [
+      {
+        "feature": "payee_new_for_customer",
+        "value": 1,
+        "contribution": 0.9
+      }
+    ],
+    "rules_hit": [],
+    "amount_cents": 185000,
+    "priority": 1313.5,
+    "sla_due_at": "2026-12-22T10:02:00Z"
+  }
+}

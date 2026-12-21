@@ -6,8 +6,8 @@
 //	allow  boolean
 //	deny   set de strings com os motivos
 //
-// Nesta fase a política é carregada de arquivos ou strings. Na fase 3 o mesmo wrapper
-// passa a receber bundles versionados do bundle-server, trocando a política em memória.
+// A política chega em bundles OPA assinados do bundle-server (bundle.go: Build, ReadBundle
+// e Engine.Follow), trocada em memória sem reiniciar o serviço.
 package opax
 
 import (

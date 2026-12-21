@@ -15,7 +15,10 @@ func TestOpenAPIContracts(t *testing.T) {
 		"core.openapi.yaml":          {"/pix/transfers", "/pix/transfers/{transfer_id}", "/pix/transfers/{transfer_id}/step-up", "/accounts/{account_id}"},
 		"fraud.openapi.yaml":         {"/fraud/evaluate"},
 		"ml-inferencia.openapi.yaml": {"/score", "/model"},
-		"spi.openapi.yaml":           {"/spi/settlements", "/spi/settlements/{e2e_id}/returns"},
+		"spi.openapi.yaml":           {"/spi/settlements", "/spi/settlements/{e2e_id}/returns", "/spi/med/requests"},
+		"casos.openapi.yaml":         {"/cases", "/cases/{case_id}", "/cases/{case_id}/audit", "/cases/{case_id}/assign", "/cases/{case_id}/escalate", "/cases/{case_id}/decision", "/cases/{case_id}/med", "/cases/{case_id}/facts"},
+		"med.openapi.yaml":           {"/med/requests"},
+		"politicas.openapi.yaml":     {"/bundles/{file}", "/policy/{bundle}", "/policy/{bundle}/proposals", "/policy/proposals/{id}/approve", "/policy/proposals/{id}/reject"},
 		"simulador.openapi.yaml":     {"/runs", "/runs/{run_id}/stop", "/runs/{run_id}/data", "/runs/{run_id}/stream", "/runs/{run_id}/scoreboard", "/scenarios", "/accounts/generate"},
 	}
 	ofs := OpenAPIFS()

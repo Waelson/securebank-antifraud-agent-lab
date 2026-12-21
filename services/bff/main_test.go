@@ -87,3 +87,40 @@ func TestRoutesServeSPAAndAPI(t *testing.T) {
 		t.Fatalf("API sem sessão: %d", rec.Code)
 	}
 }
+
+func TestParseRoutesAndUpstream(t *testing.T) {
+	routes, err := parseRoutes("policy=http://politicas:8080, med=http://execucao-med:8080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, _ := url.Parse("http://casos:8080")
+	s := &server{routes_: routes}
+	for path, want := range map[string]string{
+		"/policy/analista":  "politicas:8080",
+		"/med/requests":     "execucao-med:8080",
+		"/cases":            "casos:8080",
+		"/policyx/analista": "casos:8080",
+	} {
+		if got := s.upstreamFor(path, def).Host; got != want {
+			t.Errorf("%s: upstream %s, esperado %s", path, got, want)
+		}
+	}
+	if _, err := parseRoutes("policy"); err == nil {
+		t.Error("rota sem URL deveria falhar")
+	}
+}
+
+func TestSafeReturn(t *testing.T) {
+	for in, want := range map[string]string{
+		"/casos/123":        "/casos/123",
+		"":                  "/",
+		"https://evil.test": "/",
+		"//evil.test/x":     "/",
+		"/\\evil.test":      "/",
+		"/?caso=1&acao=med": "/?caso=1&acao=med",
+	} {
+		if got := safeReturn(in); got != want {
+			t.Errorf("safeReturn(%q) = %q, esperado %q", in, got, want)
+		}
+	}
+}

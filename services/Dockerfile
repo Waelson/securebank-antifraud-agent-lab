@@ -14,6 +14,9 @@ COPY services/fraud/go.mod services/fraud/go.sum services/fraud/
 COPY services/spi/go.mod services/spi/go.sum services/spi/
 COPY services/simulator/go.mod services/simulator/go.sum services/simulator/
 COPY services/bff/go.mod services/bff/go.sum services/bff/
+COPY services/cases/go.mod services/cases/go.sum services/cases/
+COPY services/med/go.mod services/med/go.sum services/med/
+COPY services/policy/go.mod services/policy/go.sum services/policy/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download all
 COPY contracts/ contracts/
 COPY services/ services/
@@ -23,5 +26,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/app /app
+# Rego versionado no Git: o serviço de políticas monta os bundles a partir daqui.
+COPY policies/ /policies/
 USER nonroot:nonroot
 ENTRYPOINT ["/app"]
