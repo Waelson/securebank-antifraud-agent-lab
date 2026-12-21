@@ -10,6 +10,7 @@ COPY pyproject.toml uv.lock ./
 COPY python/securebank-common/pyproject.toml python/securebank-common/
 COPY python/securebank-ml/pyproject.toml python/securebank-ml/
 COPY python/securebank-rag/pyproject.toml python/securebank-rag/
+COPY python/securebank-agent/pyproject.toml python/securebank-agent/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package securebank-rag --no-install-workspace
 COPY python/securebank-common/ python/securebank-common/

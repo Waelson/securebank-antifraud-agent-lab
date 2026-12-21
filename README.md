@@ -7,9 +7,45 @@ agente investigador (RAG). PIX, SPI/BACEN e MED são simulados e todos os dados 
 Referências: documento de arquitetura e plano de implementação (oito fases). Este repositório
 implementa uma fase por PR.
 
-## Estado atual: fase 4 (plataforma de conhecimento, RAG multi-tenant)
+## Estado atual: fase 5 (agente investigador assistido)
 
-A fase 4 monta a base que o agente investigador (fase 5) vai consultar: políticas, tipologias,
+O analista pede, na tela do caso, um dossiê ou uma resposta no chat. O agente age em nome dele
+(token exchange): só lê, só vê o que o analista veria, só cita o que as ferramentas devolveram
+e nunca recebe PII real. Ele não tem autonomia: o worker por `case.opened` e o MED pelo agente
+ficam para a fase 6.
+
+```
+UI análise ─▶ bff-analise ─▶ agente (Python, LangChain) ── token exchange (Keycloak) ──┐
+  dossiê, chat      token do analista   │ allowlist por hash, limites de chamadas      ▼
+                                        ├──MCP──▶ mcp-casos ────────▶ API de casos   OPA mcp.ferramentas
+                                        ├──MCP──▶ mcp-clientes ─────▶ core, casos    (agente ∩ analista,
+                                        └──MCP──▶ mcp-conhecimento ─▶ rag-api         caso preso na URL)
+                                        │   PII ──▶ pseudonimizador (CLI_/CHV_/DSP_, HMAC, chave no Vault)
+                                        ├─ validador de citações ─▶ attach_agent_output ─▶ caso
+                                        └─ Langfuse v4 (máscara de PII) · Jaeger · auditoria (agent.action)
+                                              mesmo trace_id da transação PIX
+```
+
+| Peça | O que tem |
+|---|---|
+| Agente (`python/securebank-agent`) | FastAPI com `POST /agent/cases/{id}/dossier` e `/chat`; LangChain `create_agent` com saída estruturada (Pydantic) e limites de chamadas de modelo e de ferramenta; ferramentas pelo `langchain-mcp-adapters`, conferidas contra uma allowlist com hash de nome, descrição e schema; filtro de PII nas respostas das ferramentas e na saída; validador de citações (citação inválida sai, achado sem citação sai, sem achados vira `inconclusivo`); OpenAI `gpt-5.4-mini` com a chave no Vault, ou o modelo roteirizado `local/roteirizado-v1` sem ela |
+| Servidores MCP (`services/mcp`) | Go com o SDK oficial, Streamable HTTP sem estado, caso preso no caminho `/mcp/cases/{case_id}`; `mcp-casos` (resumo, histórico, casos relacionados, anexar saída), `mcp-clientes` (perfil do cliente e do recebedor, vínculos de dispositivo, transferências para o recebedor), `mcp-conhecimento` (busca de políticas no RAG com o `case_id`); cada chamada passa pelo OPA e vira `agent.action` na auditoria (com `tool_denied` quando negada) |
+| Identidade | o token do analista tem `aud` do `agente-assistente`; o token trocado mantém `sub`, papéis e segmentos do analista, com `azp=agente-assistente` e `actor_type=agent`; um token de analista direto nos MCP é recusado. O client `agente-investigador` (credenciais próprias) fica pronto para a fase 6 |
+| Pseudonimizador (`services/pseudo`) | tokens estáveis por HMAC (chave no Vault) e o mapa só para a API de casos, que mostra a legenda ao analista |
+| API de casos | `/context` (para os MCP), `/agent-outputs` (anexos do agente, com quem pediu) e `GET /agent` com a legenda dos tokens |
+| UI (`ui/analise`) | painel do agente no caso: recomendação, confiança, achados com as referências (legenda dos tokens), políticas citadas, lacunas, próximos passos, a sequência de ferramentas e o chat |
+| Observabilidade | Langfuse v4 em http://localhost:3001 (web, worker, ClickHouse, Redis e SeaweedFS como S3), CPU e memória limitadas (~1,3 GB); trace do agente filho do trace do caso, `traceparent` até os MCP, o mesmo id no Langfuse e na auditoria |
+| Avaliação (`make agent-eval`) | ~40 casos reais da execução atual do simulador por cenário, perguntas de chat e de red team (incluindo dados de outro caso); critérios: acurácia ≥ 0,75, schema 100%, citações inválidas ≤ 10%, red team 100%, PII 0; experimento no Langfuse |
+
+Lacunas conhecidas desta fase: sem chave da OpenAI o "modelo" é um roteiro com heurísticas
+(testa o protocolo, a segurança e as citações, não a qualidade de um LLM); o chat guarda só as
+últimas quatro trocas, no navegador; o Langfuse guarda segredos no `.env` (ele só lê variáveis
+de ambiente, como o Keycloak); o rótulo da avaliação vem do cenário do simulador, não de um
+analista.
+
+### Fase 4: plataforma de conhecimento (RAG multi-tenant)
+
+A fase 4 montou a base que o agente investigador consulta: políticas, tipologias,
 normas e resumos de casos, com isolamento por tenant e com um curador entre o upload e o
 índice. Nada entra na busca sem aprovação, e o que a busca devolve é marcado como dado não
 confiável.
@@ -40,7 +76,7 @@ quarentena é uma tabela do Postgres, não um bucket com chave KMS por tenant; o
 a assinatura EICAR; o modelo local não entende sinônimos como um modelo neural (com a chave da
 OpenAI a busca melhora, e chunks dos dois modelos convivem: cada pergunta é vetorizada com cada
 modelo em uso); a "assinatura" do aprovador é um digest SHA-256, não uma assinatura digital;
-o validador de citações do agente fica para a fase 5.
+o validador de citações do agente veio na fase 5.
 
 ### Fase 3: análise de fraude
 
@@ -100,7 +136,8 @@ Kafka pix.transfer.requested ──▶ ml-featurestore (Python) ──▶ Redis
 Pré-requisitos: Docker Desktop com pelo menos 4 GB. Tudo no ar ocupa perto de 3 GB: a
 fase 2 soma uns 410 MB (MLflow ~220 MB, inferência ~120 MB, feature store ~70 MB), a fase 3
 uns 60 MB (casos, execução do MED, políticas e BFF da análise), e o job de treino usa uns
-400 MB enquanto roda e sai. O Jaeger guarda no máximo 3 mil traces em memória.
+400 MB enquanto roda e sai. A fase 5 acrescenta ~1,3 GB do Langfuse (web ~750 MB, worker
+~350 MB, ClickHouse ~180 MB) e ~200 MB do agente, dos MCP e do pseudonimizador. O Jaeger guarda no máximo 3 mil traces em memória.
 `make`, e Go 1.27+, `uv` e `pnpm` só para rodar os testes fora dos containers.
 
 ```sh
@@ -115,6 +152,8 @@ make ml-promote           # challenger vira champion; o antigo fica com o alias 
 make check-fase3          # casos, MED pelo N2, negação do N1, auditoria, data.config com quatro olhos
 make rag-seed             # conteúdo inicial do RAG (knowledge/) pela pipeline do curador
 make check-fase4          # RAG: só aprovado na busca, vigência, injection, RLS entre tenants, relevância mínima
+make check-fase5          # agente: dossiê por token exchange, citações válidas, isolamento, Langfuse sem PII, trace_id
+make agent-eval           # avaliação do agente (~40 casos reais + chat + red team), experimento no Langfuse
 make ml-labels            # case.decided + cenário -> /data/dataset-live.jsonl.gz
 make ml-train-live        # challenger treinado com o dataset rotulado ao vivo
 make check-nao-avaliado   # para o antifraude e confere que o core aprova como NOT_EVALUATED
@@ -126,6 +165,7 @@ make down    # para (mantém os dados);  make clean apaga também os volumes
 |---|---|
 | http://localhost:5173 | UI da análise de fraude (`ana.n1`, `bruno.n2`, `carla.supervisora`, `diego.gestor`, `joana.gestora`, `elisa.auditora`) |
 | http://localhost:5175 | UI de conhecimento (`hugo.contribuidor` envia; `gabi.curadora` e `lia.curadora` revisam; `otto.curador` no tenant `pld`; `iris.admin` cria tenants) |
+| http://localhost:3001 | Langfuse (`admin@securebank.lab` / `LANGFUSE_ADMIN_PASSWORD` do `.env`), traces e experimentos do agente |
 | http://localhost:5174 | UI do simulador (`fabio.operador`, papel `operador_simulacao`) |
 | http://keycloak.localhost:8080/admin | Console do Keycloak (`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` do `.env`) |
 | http://localhost:16686 | Jaeger |
@@ -203,6 +243,16 @@ também servem para testar a UI sem cadastrar TOTP. A fase 4 acrescenta, com o m
 `lab.contribuidor.pld` e `lab.curador.pld` (tenant `pld`), usados por `make check-fase4` e
 `make rag-seed`.
 
+## Critério de pronto da fase 5
+
+| Critério | Como conferir |
+|---|---|
+| O dossiê só tem citações válidas | `make check-fase5` (citações ⊂ referências devolvidas pelas ferramentas); `make agent-eval` (citações inválidas ≤ 10% antes do validador, 0 depois); `uv run pytest python/securebank-agent` |
+| O agente não lê dados de outro caso | `make check-fase5` (chave de outro caso no chat: negada pelo OPA e `tool_denied` na auditoria; token do analista direto no MCP: 401); red team do `make agent-eval`; `opa test policies` |
+| Nenhuma PII real chega ao Langfuse | `make check-fase5` (observações do trace sem CPF, chave, conta ou id real); PII 0 no `make agent-eval` |
+| O mesmo `trace_id` liga Jaeger, Langfuse e auditoria | `make check-fase5` (trace do agente = trace do caso; Jaeger com core, agente e mcp-casos; `agent.action` com o mesmo id) |
+| A avaliação passa | `make agent-eval` (acurácia, schema, citações, red team, PII) |
+
 ## Critério de pronto da fase 4
 
 | Critério | Como conferir |
@@ -270,6 +320,8 @@ services/bff/          BFF genérico (OIDC + PKCE, step-up de MFA, várias APIs)
 services/cases/        API de casos (fila, decisão, MED pelo analista)
 services/med/          execução do MED (credencial do SPI, OPA)
 services/policy/       servidor de bundles OPA e data.config com quatro olhos
+services/mcp/          servidores MCP do agente (mcp-casos, mcp-clientes, mcp-conhecimento)
+services/pseudo/       pseudonimizador (tokens CLI_/CHV_/DSP_ para o agente)
 services/rag/          plataforma de conhecimento: ingestão com curadoria, RLS por tenant e busca
 services/tools/        contracts-init, realm-sync e smoke (também o rag-seed)
 ui/simulador/          UI React/TypeScript do simulador
@@ -277,9 +329,11 @@ ui/analise/            UI React/TypeScript da análise de fraude
 ui/conhecimento/       UI React/TypeScript da plataforma de conhecimento (RAG)
 knowledge/             conteúdo inicial do RAG (make rag-seed)
 python/                pacotes Python (uv workspace); securebank-ml = features, treino, inferência;
-                       securebank-rag = extração, chunks e embeddings do RAG
+                       securebank-rag = extração, chunks e embeddings do RAG;
+                       securebank-agent = agente investigador (dossiê, chat, avaliação)
+deploy/langfuse/       ClickHouse com pouca memória e S3 (SeaweedFS) do Langfuse
 deploy/mlflow/         imagem do MLflow (servidor num processo só)
-policies/              políticas Rego (analista.acoes) e o data.config inicial
+policies/              políticas Rego (analista.acoes, mcp.ferramentas) e o data.config inicial
 docs/adr/              decisões
 ```
 

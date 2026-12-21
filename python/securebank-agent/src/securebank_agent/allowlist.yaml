@@ -1,0 +1,18 @@
+# Ferramentas MCP revisadas: hash SHA-256 do JSON canônico de nome, descrição, inputSchema e
+# anotações (securebank_agent.tools.canonical). Mudou a ferramenta no servidor Go? O teste
+# services/mcp (TestToolsSnapshot -update) regrava testdata/tools.json e o teste Python
+# test_allowlist_bate_com_servidores mostra o hash novo: revise a mudança e troque aqui.
+versao: 1
+servidores:
+  mcp-casos:
+    attach_agent_output: 073a8183cdc29e3dfa42c3a71c114a1dcdb3ba901c85948e75ab995cb3f1ffcf
+    get_case_summary: 9654e2276ce680336fe32294a2b69e3fa5bca908910b411a6b11c397db9971df
+    get_related_cases: 8f21b4adacf6be0284c2d09ec59bf8b4fa056b5113a94bb44247897740d24287
+    get_transaction_history: 21ab1d73703e5177e184544423efa1035596b0f5eb2c76dd3c0c218e0906664b
+  mcp-clientes:
+    get_customer_profile: d74584346a6ccf8a3ebe42dc07cdb5d81354847eb71166b09284eef78a43d2ab
+    get_device_links: b6d30037e628c930f8966f2df42441d6a2f28822da34ec05681b338e45b35bf1
+    get_recipient_profile: de40793d4d82369df9f7fc2a422ba49b2f651372d2d042b23e002958e630f973
+    get_transfers_to_recipient: 8c0d824b82eb1e494ee2cb0254dbff938e4e505458a4ed9849b8026e55cf42a3
+  mcp-conhecimento:
+    search_policies: 8bd1d9cba2ce0b85af08b9e251a8bf741183816caf34aafd5c893070f1cddbc6

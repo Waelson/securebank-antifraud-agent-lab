@@ -4,6 +4,7 @@
 //	casos serve    consome pix.transfer.requested e pix.transfer.decided, abre os casos,
 //	               e expõe a fila, a tela do caso e as ações do analista. Toda ação passa
 //	               pelo OPA embutido (pacote analista.acoes, bundle do bundle-server).
+//	               Fase 5: contexto do caso para os servidores MCP e saídas do agente.
 package main
 
 import (
@@ -30,7 +31,7 @@ import (
 
 const (
 	serviceName = "casos"
-	version     = "0.3.0"
+	version     = "0.5.0"
 )
 
 //go:embed migrations/*.sql
@@ -87,7 +88,8 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Token de serviço do client casos: só para baixar o bundle da política.
+	// Token de serviço do client casos: baixar o bundle da política e pedir a legenda dos
+	// tokens ao pseudonimizador (fase 5).
 	svcHTTP, _, err := svcx.ServiceClient(ctx, vc, config.String("VAULT_KEYCLOAK_SECRET", "casos/keycloak"), issuer, 10*time.Second)
 	if err != nil {
 		return err
@@ -128,10 +130,14 @@ func serve(ctx context.Context) error {
 
 	api := &API{
 		DB: db, OPA: engine,
-		MEDURL:       config.String("MED_URL", "http://execucao-med:8080"),
-		AuditURL:     config.String("AUDIT_URL", "http://audit:8080"),
-		HTTP:         otelx.HTTPClient(15 * time.Second),
-		FactsClients: config.List("FACTS_CLIENTS", []string{"servico-med"}),
+		MEDURL:         config.String("MED_URL", "http://execucao-med:8080"),
+		AuditURL:       config.String("AUDIT_URL", "http://audit:8080"),
+		HTTP:           otelx.HTTPClient(15 * time.Second),
+		FactsClients:   config.List("FACTS_CLIENTS", []string{"servico-med"}),
+		ContextClients: config.List("CONTEXT_CLIENTS", []string{"mcp-casos", "mcp-clientes"}),
+		OutputClients:  config.List("OUTPUT_CLIENTS", []string{"mcp-casos"}),
+		PseudoURL:      config.String("PSEUDO_URL", "http://pseudonimizador:8080"),
+		SvcHTTP:        svcHTTP,
 	}
 	mux := http.NewServeMux()
 	httpx.Health(mux, map[string]httpx.Check{

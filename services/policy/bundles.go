@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/waelson/securebank-antifraud-agent-lab/services/pkg/opax"
 )
@@ -43,6 +44,70 @@ var definitions = map[string]*Definition{
 				"customer_id": "c", "settled": true, "med_status": nil, "outcome": nil},
 		},
 	},
+	// Fase 5: ferramentas MCP do agente. data.config traz o kill switch e a allowlist por client.
+	"mcp": {
+		Name:     "mcp",
+		Package:  "mcp.ferramentas",
+		Roots:    []string{"mcp", "config"},
+		Files:    []string{"mcp_ferramentas.rego"},
+		Defaults: "mcp_ferramentas.config.json",
+		Validate: validateMCP,
+		Probe: map[string]any{
+			"server": "mcp-casos", "tool": "get_case_summary",
+			"actor": map[string]any{"client": "agente-assistente", "actor_type": "agent", "subject": "probe", "username": "probe",
+				"roles": []string{"analista_n2"}, "segments": []string{"varejo"}, "tenant": "antifraude"},
+			"case": map[string]any{"status": "open", "segment": "varejo"}, "entities": []string{}, "case_entities": []string{},
+		},
+	},
+}
+
+// MCPConfig é o formato do data.config de mcp.ferramentas.
+type MCPConfig struct {
+	Habilitadas *bool                `json:"ferramentas_habilitadas"`
+	Tenant      string               `json:"tenant"`
+	Papeis      []string             `json:"papeis_analista"`
+	Clientes    map[string]MCPClient `json:"clientes"`
+}
+
+type MCPClient struct {
+	Modo        string   `json:"modo"`
+	Ferramentas []string `json:"ferramentas"`
+}
+
+var (
+	mcpServers = []string{"mcp-casos", "mcp-clientes", "mcp-conhecimento"}
+	mcpModes   = []string{"em_nome_do_analista", "proprio"}
+)
+
+func validateMCP(raw []byte) error {
+	var c MCPConfig
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return fmt.Errorf("config inválida: %w", err)
+	}
+	var errs []error
+	if c.Habilitadas == nil {
+		errs = append(errs, errors.New("ferramentas_habilitadas é obrigatório (kill switch)"))
+	}
+	if c.Tenant == "" {
+		errs = append(errs, errors.New("tenant é obrigatório"))
+	}
+	if len(c.Papeis) == 0 {
+		errs = append(errs, errors.New("papeis_analista precisa de ao menos um papel"))
+	}
+	for name, cl := range c.Clientes {
+		if !contains(mcpModes, cl.Modo) {
+			errs = append(errs, fmt.Errorf("clientes.%s.modo deve ser em_nome_do_analista ou proprio", name))
+		}
+		for _, f := range cl.Ferramentas {
+			server, tool, ok := strings.Cut(f, "/")
+			if !ok || !contains(mcpServers, server) || tool == "" {
+				errs = append(errs, fmt.Errorf("clientes.%s: ferramenta %q deve ser <servidor>/<ferramenta> de um servidor conhecido", name, f))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // AnalistaConfig é o formato do data.config de analista.acoes.

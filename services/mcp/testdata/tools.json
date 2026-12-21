@@ -1,0 +1,245 @@
+{
+  "mcp-casos": [
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Anexa ao caso o dossiê ou a resposta do chat já validados. Chamado pelo código do agente, nunca pelo LLM (fica fora das ferramentas entregues ao modelo).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "citations_invalid": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "citations_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "confidence": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "content": {
+            "type": "object"
+          },
+          "kind": {
+            "enum": [
+              "dossier",
+              "chat"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "question": {
+            "maxLength": 4000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recommendation": {
+            "enum": [
+              "provavel_fraude",
+              "provavel_legitimo",
+              "inconclusivo",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "incomplete"
+            ],
+            "type": "string"
+          },
+          "tool_calls": {
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "content",
+          "tool_calls",
+          "citations_total",
+          "citations_invalid"
+        ],
+        "type": "object"
+      },
+      "name": "attach_agent_output"
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Resumo do caso investigado: decisão do motor antifraude, score, versões do modelo e das faixas, motivos (SHAP) e regras disparadas, valor e transferência do caso. Sem argumentos: a sessão já está presa ao caso.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_case_summary"
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Outros casos ligados ao investigado pela mesma chave de destino, pelo mesmo aparelho ou pelo mesmo cliente, com status, desfecho e tipologia. Casos resolvidos são precedentes, não prova.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_related_cases"
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Últimas transferências PIX do cliente do caso até a transferência investigada (mais recentes primeiro), com valor, decisão do motor e chave de destino pseudonimizada.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limite": {
+            "description": "quantas transferências (1 a 30, padrão 15)",
+            "maximum": 30,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_transaction_history"
+    }
+  ],
+  "mcp-clientes": [
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Perfil do cliente pagador do caso, olhando só o passado da transferência: segmento, idade da conta, transferências em 30 dias, valor médio, recebedores distintos, aparelho e recebedor já vistos, casos anteriores.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_customer_profile"
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Aparelho usado na transferência do caso (pseudonimizado) e outros clientes que usaram o mesmo aparelho.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_device_links"
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Recebedor do PIX do caso (chave de destino pseudonimizada): tipo da chave, instituição, idade da chave, marcação no DICT, recebimentos nas 24 h anteriores, remetentes distintos, casos abertos e de fraude, outros pagadores.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_recipient_profile"
+    },
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Transferências do cliente do caso para uma chave de destino (token CHV_ que apareceu no histórico). Só aceita chaves que pertencem ao caso investigado.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "recebedor": {
+            "description": "token da chave de destino (CHV_...)",
+            "pattern": "^CHV_[a-z2-7]{10}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recebedor"
+        ],
+        "type": "object"
+      },
+      "name": "get_transfers_to_recipient"
+    }
+  ],
+  "mcp-conhecimento": [
+    {
+      "annotations": {
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Busca nas políticas, tipologias, normas do Bacen e resumos de tipologia aprovados pelo curador. Devolve trechos com ref (documento@versão#trecho) para citar. Resumos de tipologia são precedentes e nunca justificam um MED sozinhos. Sem resultado acima da relevância mínima, diz que não há política aplicável.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "colecoes": {
+            "items": {
+              "enum": [
+                "politicas",
+                "tipologias",
+                "normas-bacen",
+                "resumos-tipologia"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "pergunta": {
+            "description": "o que procurar, sem dados pessoais",
+            "maxLength": 500,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "pergunta"
+        ],
+        "type": "object"
+      },
+      "name": "search_policies"
+    }
+  ]
+}

@@ -25,6 +25,46 @@ export type PolicyView = {
   versions: ConfigVersion[];
   rego: Record<string, string>;
 };
+// Agente assistido (fase 5): saídas anexadas ao caso e chamadas à API do agente (/api/agent).
+export type AgentFinding = { texto: string; citacoes: string[] };
+export type Dossier = {
+  resumo: string;
+  recomendacao: "provavel_fraude" | "provavel_legitimo" | "inconclusivo";
+  confianca: number;
+  tipologia_provavel: string;
+  achados: AgentFinding[];
+  politicas: AgentFinding[];
+  lacunas: string[];
+  proximos_passos: string[];
+  erro?: string;
+};
+export type ChatAnswer = { resposta: string; citacoes: string[]; recusou: boolean; erro?: string };
+export type AgentToolCall = {
+  server: string;
+  tool: string;
+  latency_ms: number;
+  ok: boolean;
+  denied: boolean;
+  refs: string[];
+  result_bytes: number;
+  truncated?: boolean;
+  error?: string | null;
+};
+export type AgentOutput = Omit<S["AgentOutput"], "content" | "tool_calls"> & {
+  content: Dossier | ChatAnswer;
+  tool_calls: AgentToolCall[];
+};
+export type AgentOutputs = { outputs: AgentOutput[]; legend: Record<string, string> };
+export type AgentRun = {
+  status: string;
+  model: string;
+  trace_id: string;
+  langfuse_url?: string | null;
+  duration_ms: number;
+  citations: { total: number; invalid: number; removed_findings: string[] };
+  output?: { output_id: string } | null;
+  attach_error?: string;
+};
 export type View = "queue" | "mine" | "unassigned" | "escalated" | "decided" | "all";
 export type CaseList = { items: CaseListItem[]; counts: Record<string, number>; limit: number; offset: number };
 export type Me = {
@@ -88,6 +128,10 @@ export const api = {
     call<Case>("POST", `/api/cases/${id}/decision`, { outcome, justification, typology }),
   med: (id: string, justification: string, typology: Typology | null) =>
     call<{ case: Case; med: MEDRequest }>("POST", `/api/cases/${id}/med`, { justification, typology }),
+  agentOutputs: (id: string) => call<AgentOutputs>("GET", `/api/cases/${id}/agent`),
+  agentDossier: (id: string) => call<AgentRun>("POST", `/api/agent/cases/${id}/dossier`),
+  agentChat: (id: string, pergunta: string, historico: { pergunta: string; resposta: string }[]) =>
+    call<AgentRun>("POST", `/api/agent/cases/${id}/chat`, { pergunta, historico }),
   policy: (bundle = "analista") => call<PolicyView>("GET", `/api/policy/${bundle}`),
   propose: (config: unknown, justification: string, bundle = "analista") =>
     call<ConfigVersion>("POST", `/api/policy/${bundle}/proposals`, { config, justification }),

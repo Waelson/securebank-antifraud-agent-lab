@@ -137,6 +137,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cases/{case_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Contexto bruto do caso para os servidores MCP (só mcp-casos, mcp-clientes, mcp-conhecimento)
+         * @description Fase 5. Identificadores reais (cliente, chave, aparelho, transferências): o servidor MCP
+         *     pseudonimiza tudo antes de entregar ao agente. Nenhum humano nem o agente chamam esta rota.
+         */
+        get: operations["getCaseContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cases/{case_id}/agent-outputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Anexa ao caso uma saída do agente já validada (só mcp-casos)
+         * @description Chamada pelo mcp-casos (ferramenta attach_agent_output, que o LLM não recebe). Grava em
+         *     agent_outputs, na linha do tempo do caso (agent_output) e publica agent.action
+         *     (output_attached) com o trace_id da transação.
+         */
+        post: operations["attachAgentOutput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cases/{case_id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Saídas do agente para a tela do caso (analistas)
+         * @description Últimas 30 saídas (dossiês e chat) e a legenda dos pseudônimos no formato que a tela já mostra.
+         */
+        get: operations["getCaseAgentOutputs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -338,6 +401,59 @@ export interface components {
             policy_revision?: string;
             error?: string | null;
             replayed?: boolean;
+        };
+        AgentOutputIn: {
+            /** @enum {string} */
+            kind: "dossier" | "chat";
+            /** @enum {string} */
+            status: "complete" | "incomplete";
+            question?: string | null;
+            content: {
+                [key: string]: unknown;
+            };
+            tool_calls: {
+                [key: string]: unknown;
+            }[];
+            citations_total: number;
+            citations_invalid: number;
+            /** @enum {string|null} */
+            recommendation?: "provavel_fraude" | "provavel_legitimo" | "inconclusivo" | null;
+            confidence?: number | null;
+            model?: string | null;
+            /** @description Carimbado pelo mcp-casos a partir do cabeçalho X-Agent-Version */
+            agent_version: string;
+            prompt_version?: string | null;
+            /** @description azp do token do agente (carimbado pelo mcp-casos) */
+            actor_client: string;
+            /** @description Analista do token trocado (carimbado pelo mcp-casos) */
+            on_behalf_of?: string | null;
+        };
+        AgentOutput: {
+            /** Format: uuid */
+            output_id: string;
+            /** @enum {string} */
+            kind: "dossier" | "chat";
+            /** @enum {string} */
+            status: "complete" | "incomplete";
+            question?: string | null;
+            content: {
+                [key: string]: unknown;
+            };
+            tool_calls: {
+                [key: string]: unknown;
+            }[];
+            citations_total: number;
+            citations_invalid: number;
+            recommendation?: string | null;
+            confidence?: number | null;
+            agent_version: string;
+            prompt_version?: string | null;
+            model?: string | null;
+            actor_client: string;
+            on_behalf_of?: string | null;
+            trace_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
         };
         AuditRecord: {
             seq?: number;
@@ -608,6 +724,102 @@ export interface operations {
                         case?: components["schemas"]["Case"];
                         facts?: {
                             [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getCaseContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: components["parameters"]["CaseID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Caso, transferência, cliente, recebedor, linha do tempo, casos parecidos e vínculos */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Client fora de CONTEXT_CLIENTS */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    attachAgentOutput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: components["parameters"]["CaseID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentOutputIn"];
+            };
+        };
+        responses: {
+            /** @description Saída anexada */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        output_id?: string;
+                        /** Format: date-time */
+                        created_at?: string;
+                    };
+                };
+            };
+            /** @description Saída fora do formato */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getCaseAgentOutputs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: components["parameters"]["CaseID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saídas e legenda */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        outputs: components["schemas"]["AgentOutput"][];
+                        legend: {
+                            [key: string]: string;
                         };
                     };
                 };

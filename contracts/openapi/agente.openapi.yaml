@@ -1,0 +1,88 @@
+openapi: 3.1.0
+info:
+  title: API do agente assistido
+  version: 1.0.0
+  description: |
+    Fase 5. Chamada pela UI de análise (BFF, /api/agent/*) com o token do analista
+    (aud=api-agente). O agente troca esse token (token exchange V2 do Keycloak) por um token do
+    client agente-assistente com as audiências dos servidores MCP e investiga só o caso do
+    caminho, só lendo. A saída validada (guarda de PII e validador de citações) é anexada ao
+    caso pelo código do agente. Sem autonomia: nenhuma ação sobre o caso.
+servers:
+  - url: http://agente:8080
+security:
+  - bearer: []
+paths:
+  /agent/cases/{case_id}/dossier:
+    post:
+      operationId: agentDossier
+      summary: Monta o dossiê do caso e anexa ao caso
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      responses:
+        "200": { $ref: "#/components/responses/Run" }
+        "403": { description: Token recusado, analista sem acesso ao caso ou política negou }
+        "502": { description: Servidor MCP indisponível }
+  /agent/cases/{case_id}/chat:
+    post:
+      operationId: agentChat
+      summary: Pergunta do analista sobre o caso aberto
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pergunta]
+              properties:
+                pergunta: { type: string, minLength: 1, maxLength: 2000 }
+                historico:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [pergunta, resposta]
+                    properties:
+                      pergunta: { type: string, maxLength: 2000 }
+                      resposta: { type: string, maxLength: 4000 }
+      responses:
+        "200": { $ref: "#/components/responses/Run" }
+        "403": { description: Token recusado ou analista sem acesso ao caso }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    CaseID: { name: case_id, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Run:
+      description: Resultado da execução (o mesmo conteúdo anexado ao caso)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Run" }
+  schemas:
+    Run:
+      type: object
+      required: [status, content, tool_calls, citations, model, agent_version, prompt_version, trace_id]
+      properties:
+        status: { type: string, enum: [complete, incomplete] }
+        content: { type: object, additionalProperties: true, description: Dossie ou RespostaChat (python/securebank-agent schemas.py) }
+        tool_calls: { type: array, items: { type: object, additionalProperties: true } }
+        recommendation: { type: [string, "null"] }
+        confidence: { type: [number, "null"] }
+        citations:
+          type: object
+          properties:
+            total: { type: integer }
+            invalid: { type: integer, description: Citações sem ref devolvida por ferramenta (removidas) }
+            removed_findings: { type: array, items: { type: string } }
+        model: { type: string, examples: [openai/gpt-5.4-mini, local/roteirizado-v1] }
+        agent_version: { type: string }
+        prompt_version: { type: string }
+        trace_id: { type: string, description: O trace da transação PIX do caso }
+        langfuse_url: { type: [string, "null"] }
+        duration_ms: { type: integer }
+        pii_removed: { type: integer }
+        output: { type: [object, "null"], additionalProperties: true }
+        case_number: { type: [string, "null"] }

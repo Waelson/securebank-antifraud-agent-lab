@@ -119,3 +119,20 @@ func (c *Client) KV(ctx context.Context, path string) (map[string]string, error)
 
 // API dá acesso ao cliente oficial, para casos não cobertos aqui.
 func (c *Client) API() *vault.Client { return c.api }
+
+// PutKV grava um segredo no KV v2. Só funciona se a política do AppRole permitir (hoje,
+// só o pseudonimizador grava, no próprio mapa de tokens).
+func (c *Client) PutKV(ctx context.Context, path string, data map[string]string) error {
+	ctx, span := tracer.Start(ctx, "vault.kv.put")
+	defer span.End()
+	span.SetAttributes(attribute.String("vault.path", c.mount+"/"+path))
+	m := make(map[string]any, len(data))
+	for k, v := range data {
+		m[k] = v
+	}
+	if _, err := c.api.KVv2(c.mount).Put(ctx, path, m); err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("vault: gravar %s: %w", path, err)
+	}
+	return nil
+}

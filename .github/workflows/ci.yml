@@ -34,9 +34,9 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l contracts services | tee /dev/stderr)"
       - name: go vet
-        run: go vet ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/... ./services/rag/...
+        run: go vet ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/... ./services/rag/... ./services/pseudo/... ./services/mcp/...
       - name: go test
-        run: go test -race ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/... ./services/rag/...
+        run: go test -race ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/... ./services/rag/... ./services/pseudo/... ./services/mcp/...
 
   python:
     name: Python (lint e testes)
@@ -89,7 +89,7 @@ jobs:
     name: Ponta a ponta (make up + make smoke)
     runs-on: ubuntu-latest
     needs: [go, contracts, ui]
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: make up (máquina limpa; a primeira subida gera o dataset e treina o modelo)
@@ -106,6 +106,10 @@ jobs:
         run: make rag-seed
       - name: critério da fase 4 (só aprovado na busca, vigência, injection, RLS, relevância mínima)
         run: make check-fase4
+      - name: critério da fase 5 (dossiê por token exchange, citações válidas, isolamento, Langfuse sem PII, mesmo trace_id)
+        run: make check-fase5
+      - name: avaliação do agente (casos do laboratório + red team; modelo roteirizado sem chave da OpenAI)
+        run: make agent-eval
       - name: antifraude fora do ar -> NOT_EVALUATED aprovado
         run: make check-nao-avaliado
       - name: consumo de memória

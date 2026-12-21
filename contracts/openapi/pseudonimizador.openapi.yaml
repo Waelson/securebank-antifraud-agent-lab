@@ -1,0 +1,78 @@
+openapi: 3.1.0
+info:
+  title: Pseudonimizador
+  version: 1.0.0
+  description: |
+    Fase 5. Troca identificadores reais (cliente, conta, chave PIX, aparelho, transferência,
+    nome, CPF) por tokens estáveis PREFIXO_xxxxxxxxxx: HMAC-SHA256 com a chave em
+    secret/pseudonimizador/chave, base32 minúsculo, 10 caracteres. O mapa token -> valor fica
+    no Vault (secret/pseudonimizador/mapa/<token>). Só os servidores MCP pseudonimizam; só a
+    API de casos reidentifica (para a legenda da tela do caso, que já mostra esses dados).
+    Token de serviço com aud=api-pseudonimizador.
+servers:
+  - url: http://pseudonimizador:8080
+security:
+  - bearer: []
+paths:
+  /pseudonymize:
+    post:
+      operationId: pseudonymize
+      summary: Valores reais -> tokens (clients em PSEUDO_CLIENTS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: { $ref: "#/components/schemas/Item" }
+      responses:
+        "200":
+          description: Tokens na mesma ordem
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens: { type: array, items: { type: string, examples: [CHV_k3j5h2m4p7] } }
+        "403": { description: Client não autorizado }
+  /reidentify:
+    post:
+      operationId: reidentify
+      summary: Tokens -> valores reais (clients em REIDENTIFY_CLIENTS)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tokens]
+              properties:
+                tokens: { type: array, maxItems: 500, items: { type: string } }
+      responses:
+        "200":
+          description: Valores dos tokens conhecidos (os desconhecidos ficam de fora)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  values:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/Item" }
+        "403": { description: Client não autorizado }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Item:
+      type: object
+      required: [kind, value]
+      properties:
+        kind: { type: string, enum: [cliente, conta, chave_pix, aparelho, transferencia, nome, cpf] }
+        value: { type: string, maxLength: 200 }

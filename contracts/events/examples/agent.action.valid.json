@@ -1,0 +1,28 @@
+{
+  "event_id": "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+  "event_type": "agent.action",
+  "schema_version": "1.0",
+  "occurred_at": "2026-12-21T14:00:00.000Z",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "simulation_run_id": null,
+  "producer": "mcp-casos",
+  "actor": { "type": "agent_on_behalf_of_human", "id": "agente-assistente", "acting_for": "bruno.n2", "version": "agente-0.5.0" },
+  "data": {
+    "action": "tool_called",
+    "case_id": "c1a2b3c4-d5e6-4f70-8192-a3b4c5d6e7f8",
+    "case_number": "FR-000123",
+    "actor_client": "agente-assistente",
+    "on_behalf_of": "bruno.n2",
+    "agent_version": "agente-0.5.0",
+    "prompt_version": "investigacao-v1",
+    "tool": {
+      "server": "mcp-casos",
+      "name": "get_case_summary",
+      "arguments_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "latency_ms": 12.5,
+      "result_bytes": 1830,
+      "truncated": false
+    },
+    "decision": { "allow": true, "reasons": [], "policy_revision": "mcp-3" }
+  }
+}

@@ -76,6 +76,19 @@ for pass in owner app; do
   done
 done
 
+# Fase 5: banco do Langfuse (self-hosted). O Langfuse lê a URL do banco por variável de
+# ambiente (não sabe ler do Vault), então a senha vem do .env, como a do Keycloak.
+if [ -n "${LANGFUSE_DB_PASSWORD:-}" ]; then
+  if psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'langfuse'" | grep -q 1; then
+    psql -q -d postgres -c "ALTER ROLE langfuse WITH LOGIN PASSWORD '$LANGFUSE_DB_PASSWORD'"
+  else
+    psql -q -d postgres -c "CREATE ROLE langfuse WITH LOGIN PASSWORD '$LANGFUSE_DB_PASSWORD'"
+  fi
+  psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'langfuse'" | grep -q 1 \
+    || psql -q -d postgres -c "CREATE DATABASE langfuse OWNER langfuse"
+  log "  banco: langfuse (Langfuse self-hosted)"
+fi
+
 # Fase 4: o RAG usa pgvector. CREATE EXTENSION exige superusuário, então fica aqui (a
 # migração do rag-migrate só usa o tipo vector).
 if psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'rag'" | grep -q 1; then
@@ -119,14 +132,30 @@ put_client med           servico-med   KC_SECRET_SERVICO_MED
 # fase 4
 put_client rag           rag-ingestao  KC_SECRET_RAG_INGESTAO
 put_client bff-rag       bff-rag       KC_SECRET_BFF_RAG
+# fase 5: servidores MCP (token de serviço para casos, pseudonimizador, RAG e bundles)
+put_client mcp-casos        mcp-casos        KC_SECRET_MCP_CASOS
+put_client mcp-clientes     mcp-clientes     KC_SECRET_MCP_CLIENTES
+put_client mcp-conhecimento mcp-conhecimento KC_SECRET_MCP_CONHECIMENTO
+# O worker do agente tem dois clients: o assistente (token exchange em nome do analista) e o
+# investigador (client credentials, sem humano: avaliação e, na fase 6, o worker por evento).
+if [ -n "${KC_SECRET_AGENTE_ASSISTENTE:-}" ]; then
+  vault kv put secret/agent-worker/keycloak-assistente client_id=agente-assistente \
+    client_secret="$KC_SECRET_AGENTE_ASSISTENTE" >/dev/null
+  log "  keycloak: client agente-assistente (secret/agent-worker/keycloak-assistente)"
+fi
+if [ -n "${KC_SECRET_AGENTE_INVESTIGADOR:-}" ]; then
+  vault kv put secret/agent-worker/keycloak-investigador client_id=agente-investigador \
+    client_secret="$KC_SECRET_AGENTE_INVESTIGADOR" >/dev/null
+  log "  keycloak: client agente-investigador (secret/agent-worker/keycloak-investigador)"
+fi
 
 # Chave de assinatura dos bundles do OPA (HS256): o servidor de políticas assina, a API de
 # casos e a execução do MED verificam. Um bundle sem assinatura válida não é carregado.
 if [ -n "${BUNDLE_SIGNING_KEY:-}" ]; then
-  for svc in politicas casos med; do
+  for svc in politicas casos med mcp-casos mcp-clientes mcp-conhecimento; do
     vault kv put "secret/$svc/bundle-signing" key="$BUNDLE_SIGNING_KEY" key_id=securebank-lab >/dev/null
   done
-  log "  chave dos bundles: secret/{politicas,casos,med}/bundle-signing"
+  log "  chave dos bundles: secret/{politicas,casos,med,mcp-*}/bundle-signing"
 fi
 
 # Usuários de laboratório do smoke da fase 3 (lab.n1, lab.n2, lab.gestor1, lab.gestor2): a
@@ -154,6 +183,29 @@ if [ -n "${OPENAI_API_KEY:-}" ]; then
   log "  chave da OpenAI gravada em secret/{agent-worker,rag-processador}/openai"
 else
   log "  OPENAI_API_KEY vazia: a chave pode ser gravada depois com 'make vault-openai'"
+fi
+
+# Fase 5: pseudonimizador. A chave HMAC fica no Vault; o mapa token -> valor real também, em
+# secret/pseudonimizador/mapa/<token>, e só o pseudonimizador grava lá (política própria).
+# O Vault dev perde o mapa ao reiniciar: os tokens voltam iguais (HMAC), o mapa é regravado
+# na próxima consulta.
+if [ -n "${PSEUDO_KEY:-}" ]; then
+  vault kv put secret/pseudonimizador/chave key="$PSEUDO_KEY" >/dev/null
+  vault policy write pseudonimizador - >/dev/null <<POLICY
+path "secret/data/pseudonimizador/*"          { capabilities = ["read"] }
+path "secret/metadata/pseudonimizador/*"      { capabilities = ["read", "list"] }
+path "secret/data/pseudonimizador/mapa/*"     { capabilities = ["create", "update", "read"] }
+POLICY
+  log "  pseudonimizador: chave e política de escrita do mapa"
+fi
+
+# Fase 5: chaves de API do Langfuse (projeto criado na subida pelo LANGFUSE_INIT_*). O agente
+# manda os traces; o smoke lê de volta para conferir que nenhum dado pessoal chegou lá.
+if [ -n "${LANGFUSE_PUBLIC_KEY:-}" ] && [ -n "${LANGFUSE_SECRET_KEY:-}" ]; then
+  for svc in agent-worker lab-smoke; do
+    vault kv put "secret/$svc/langfuse" public_key="$LANGFUSE_PUBLIC_KEY" secret_key="$LANGFUSE_SECRET_KEY" >/dev/null
+  done
+  log "  langfuse: chaves em secret/{agent-worker,lab-smoke}/langfuse"
 fi
 
 log "pronto"

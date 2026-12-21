@@ -1,6 +1,7 @@
 # SecureBank Antifraude: fundação, fase 1 (core e simulador), fase 2 (motor com ML),
-# fase 3 (análise de fraude: casos, política do analista, MED pelo analista) e fase 4
-# (plataforma de conhecimento: RAG multi-tenant com curadoria).
+# fase 3 (análise de fraude: casos, política do analista, MED pelo analista), fase 4
+# (plataforma de conhecimento: RAG multi-tenant com curadoria) e fase 5 (agente assistido:
+# pseudonimizador, servidores MCP, agente LangChain e Langfuse).
 #
 #   make env   gera o .env com segredos aleatórios (fora do Git)
 #   make up    sobe tudo, na ordem, e espera ficar saudável
@@ -41,6 +42,8 @@ volumes:
   grafana-data: {}
   mlflow-data: {}      # fase 2: banco (SQLite) e artefatos do MLflow
   ml-data: {}          # fase 2: dataset de treino gerado pelo simulador
+  langfuse-clickhouse-data: {}   # fase 5: traces do Langfuse
+  langfuse-s3-data: {}           # fase 5: eventos e mídia do Langfuse (S3)
 
 services:
   # ---------------------------------------------------------------- dados
@@ -173,6 +176,15 @@ services:
       KC_SECRET_LAB_ANALISTA: ${KC_SECRET_LAB_ANALISTA:?rode make env}
       KC_SECRET_RAG_INGESTAO: ${KC_SECRET_RAG_INGESTAO:?rode make env}
       KC_SECRET_BFF_RAG: ${KC_SECRET_BFF_RAG:?rode make env}
+      KC_SECRET_MCP_CASOS: ${KC_SECRET_MCP_CASOS:?rode make env}
+      KC_SECRET_MCP_CLIENTES: ${KC_SECRET_MCP_CLIENTES:?rode make env}
+      KC_SECRET_MCP_CONHECIMENTO: ${KC_SECRET_MCP_CONHECIMENTO:?rode make env}
+      KC_SECRET_AGENTE_ASSISTENTE: ${KC_SECRET_AGENTE_ASSISTENTE}
+      KC_SECRET_AGENTE_INVESTIGADOR: ${KC_SECRET_AGENTE_INVESTIGADOR}
+      PSEUDO_KEY: ${PSEUDO_KEY:?rode make env}
+      LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:?rode make env}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?rode make env}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?rode make env}
       KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD:?rode make env}
       KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET:?rode make env}
       BUNDLE_SIGNING_KEY: ${BUNDLE_SIGNING_KEY:?rode make env}
@@ -218,6 +230,9 @@ services:
       KC_SECRET_LAB_SMOKE: ${KC_SECRET_LAB_SMOKE}
       KC_SECRET_CASOS: ${KC_SECRET_CASOS}
       KC_SECRET_LAB_ANALISTA: ${KC_SECRET_LAB_ANALISTA}
+      KC_SECRET_MCP_CASOS: ${KC_SECRET_MCP_CASOS}
+      KC_SECRET_MCP_CLIENTES: ${KC_SECRET_MCP_CLIENTES}
+      KC_SECRET_MCP_CONHECIMENTO: ${KC_SECRET_MCP_CONHECIMENTO}
       KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD}
       KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET}
     volumes:
@@ -280,6 +295,9 @@ services:
       KC_SECRET_LAB_SMOKE: ${KC_SECRET_LAB_SMOKE}
       KC_SECRET_CASOS: ${KC_SECRET_CASOS}
       KC_SECRET_LAB_ANALISTA: ${KC_SECRET_LAB_ANALISTA}
+      KC_SECRET_MCP_CASOS: ${KC_SECRET_MCP_CASOS}
+      KC_SECRET_MCP_CLIENTES: ${KC_SECRET_MCP_CLIENTES}
+      KC_SECRET_MCP_CONHECIMENTO: ${KC_SECRET_MCP_CONHECIMENTO}
       KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD}
       KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET}
     volumes:
@@ -724,7 +742,7 @@ services:
       VAULT_ADDR: http://vault:8200
       KAFKA_BROKERS: kafka:9092
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
-      BUNDLE_CLIENTS: casos,servico-med
+      BUNDLE_CLIENTS: casos,servico-med,mcp-casos,mcp-clientes,mcp-conhecimento
       GOMEMLIMIT: 40MiB
     mem_limit: 64m
     volumes:
@@ -761,6 +779,10 @@ services:
       BUNDLE_URL: http://politicas:8080/bundles/analista.tar.gz
       MED_URL: http://execucao-med:8080
       AUDIT_URL: http://audit:8080
+      # fase 5: contexto bruto só para os servidores MCP; saída do agente só pelo mcp-casos
+      CONTEXT_CLIENTS: mcp-casos,mcp-clientes,mcp-conhecimento
+      OUTPUT_CLIENTS: mcp-casos
+      PSEUDO_URL: http://pseudonimizador:8080
       GOMEMLIMIT: 64MiB
     mem_limit: 112m
     volumes:
@@ -835,7 +857,7 @@ services:
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
       PUBLIC_URL: http://localhost:5173
       UPSTREAM_URL: http://casos:8080
-      UPSTREAM_ROUTES: policy=http://politicas:8080
+      UPSTREAM_ROUTES: policy=http://politicas:8080,agent=http://agente:8080
       REQUIRED_ROLE: analista_n1,analista_n2,supervisor,gestor_risco,auditor
       GOMEMLIMIT: 48MiB
     mem_limit: 96m
@@ -988,6 +1010,301 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # ---------------------------------------------------------------- fase 5: agente assistido
+  # Pseudonimizador: identificadores reais -> tokens (HMAC). Mapa de volta no Vault.
+  pseudonimizador:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/pseudo }
+    image: securebank/pseudonimizador:dev
+    command: ["serve"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: pseudonimizador
+      VAULT_ADDR: http://vault:8200
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      PSEUDO_CLIENTS: mcp-casos,mcp-clientes
+      REIDENTIFY_CLIENTS: casos
+      GOMEMLIMIT: 32MiB
+    mem_limit: 48m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: pseudonimizador }
+    networks: [app, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Servidores MCP de leitura (Streamable HTTP, sem estado). Mesmo binário, um por domínio:
+  # cada um valida o próprio aud, a política mcp.ferramentas e o caso preso no caminho.
+  mcp-casos: &mcp
+    build:
+      <<: *go-build
+      args: { PKG: ./services/mcp }
+    image: securebank/mcp:dev
+    command: ["serve"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      politicas: { condition: service_healthy }
+      casos: { condition: service_healthy }
+      pseudonimizador: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment: &mcp-env
+      <<: *otel-env
+      OTEL_SERVICE_NAME: mcp-casos
+      MCP_SERVER: casos
+      VAULT_ADDR: http://vault:8200
+      KAFKA_BROKERS: kafka:9092
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      BUNDLE_URL: http://politicas:8080/bundles/mcp.tar.gz
+      CASES_URL: http://casos:8080
+      RAG_URL: http://rag-api:8080
+      PSEUDO_URL: http://pseudonimizador:8080
+      GOMEMLIMIT: 32MiB
+    mem_limit: 48m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: mcp-casos }
+    networks: [agente, app, plataforma, dados, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  mcp-clientes:
+    <<: *mcp
+    environment:
+      <<: *mcp-env
+      OTEL_SERVICE_NAME: mcp-clientes
+      MCP_SERVER: clientes
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: mcp-clientes }
+
+  mcp-conhecimento:
+    <<: *mcp
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      politicas: { condition: service_healthy }
+      casos: { condition: service_healthy }
+      rag-api: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *mcp-env
+      OTEL_SERVICE_NAME: mcp-conhecimento
+      MCP_SERVER: conhecimento
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: mcp-conhecimento }
+
+  # Agente assistido (Python, LangChain + MCP + Langfuse). Chamado pela UI de análise com o
+  # token do analista; troca o token (agente-assistente) e só fala com os servidores MCP.
+  agente:
+    build:
+      context: ../..
+      dockerfile: python/agent.Dockerfile
+    image: securebank/agente:dev
+    command: ["serve"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      mcp-casos: { condition: service_healthy }
+      mcp-clientes: { condition: service_healthy }
+      mcp-conhecimento: { condition: service_healthy }
+      langfuse-web: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment: &agente-env
+      <<: *otel-env
+      OTEL_SERVICE_NAME: agente
+      VAULT_ADDR: http://vault:8200
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      OIDC_AUDIENCE: api-agente
+      ALLOWED_CLIENTS: bff-analise,lab-analista
+      MCP_CASOS_URL: http://mcp-casos:8080
+      MCP_CLIENTES_URL: http://mcp-clientes:8080
+      MCP_CONHECIMENTO_URL: http://mcp-conhecimento:8080
+      LANGFUSE_URL: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_URL: http://localhost:3001
+      LANGFUSE_PROJECT_ID: securebank
+      AGENT_LLM_PROVIDER: ${AGENT_LLM_PROVIDER:-auto}   # auto | openai | local
+      AGENT_MODEL: ${AGENT_MODEL:-gpt-5.4-mini}
+    mem_limit: 320m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: agent-worker }
+    networks: [agente, app, plataforma, observabilidade]   # app tem saída: chamada à OpenAI
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  # Langfuse v4 self-hosted: http://localhost:3001 (admin@securebank.lab, LANGFUSE_ADMIN_PASSWORD).
+  # Web + worker + ClickHouse (pouca memória) + S3 (SeaweedFS) + Redis próprio (noeviction).
+  # Postgres: o principal, banco "langfuse" criado pelo vault-init.
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:26.3.62.3
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?rode make env}
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+      - ../langfuse/clickhouse/config.xml:/etc/clickhouse-server/config.d/securebank.xml:ro
+      - ../langfuse/clickhouse/users.xml:/etc/clickhouse-server/users.d/securebank.xml:ro
+    mem_limit: 768m
+    cpus: 0.5  # observabilidade não disputa CPU com o caminho do PIX
+    networks: [dados]
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  langfuse-s3:
+    image: chrislusf/seaweedfs:4.59
+    entrypoint: ["/bin/sh", "/s3.sh"]
+    environment:
+      S3_SECRET: ${LANGFUSE_S3_SECRET:?rode make env}
+    volumes:
+      - langfuse-s3-data:/data
+      - ../langfuse/s3.sh:/s3.sh:ro
+    mem_limit: 192m
+    cpus: 0.25  # observabilidade não disputa CPU com o caminho do PIX
+    networks: [dados]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/seaweed/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  langfuse-redis:
+    image: redis:8.8.6-alpine
+    command: ["redis-server", "--requirepass", "${LANGFUSE_REDIS_PASSWORD:?rode make env}", "--maxmemory-policy", "noeviction",
+              "--save", "", "--appendonly", "no"]
+    mem_limit: 64m
+    networks: [dados]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASS}\" --no-auth-warning ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASS: ${LANGFUSE_REDIS_PASSWORD}
+    restart: unless-stopped
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:4.92.0
+    depends_on: &langfuse-deps
+      vault-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      langfuse-clickhouse: { condition: service_healthy }
+      langfuse-s3: { condition: service_healthy }
+      langfuse-redis: { condition: service_healthy }
+    environment: &langfuse-env
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?rode make env}@postgres:5432/langfuse
+      SALT: ${LANGFUSE_SALT}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY_HEX}
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-s3:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-s3:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      REDIS_HOST: langfuse-redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD}
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 512m
+    cpus: 0.5  # observabilidade não disputa CPU com o caminho do PIX
+    networks: [dados]
+    restart: unless-stopped
+
+  langfuse-web:
+    image: langfuse/langfuse:4.92.0
+    depends_on:
+      <<: *langfuse-deps
+      langfuse-worker: { condition: service_started }
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_URL: http://localhost:3001
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET}
+      HOSTNAME: 0.0.0.0
+      AUTH_DISABLE_SIGNUP: "true"
+      # O web passa de 320 MB de heap nos scripts de inicialização (OOM com 320).
+      NODE_OPTIONS: --max-old-space-size=640
+      # Organização, projeto, chaves de API e usuário criados na primeira subida.
+      LANGFUSE_INIT_ORG_ID: securebank
+      LANGFUSE_INIT_ORG_NAME: SecureBank (laboratório)
+      LANGFUSE_INIT_PROJECT_ID: securebank
+      LANGFUSE_INIT_PROJECT_NAME: Agente investigador
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?rode make env}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?rode make env}
+      LANGFUSE_INIT_USER_EMAIL: admin@securebank.lab
+      LANGFUSE_INIT_USER_NAME: Admin do laboratório
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?rode make env}
+    mem_limit: 896m
+    cpus: 1.0  # observabilidade não disputa CPU com o caminho do PIX
+    ports:
+      - "127.0.0.1:3001:3000"   # 3000 é o Grafana
+    networks: [dados, observabilidade, borda]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/api/public/health | grep -q OK"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    restart: unless-stopped
+
   # ---------------------------------------------------------------- observabilidade
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.167.0
@@ -1050,6 +1367,24 @@ services:
       - ml-data:/data
     networks: [app, dados]
 
+  # Avaliação do agente (make agent-eval): casos reais do laboratório + red team, no Langfuse.
+  agent-eval:
+    profiles: [tools]
+    image: securebank/agente:dev
+    command: ["eval"]
+    environment:
+      <<: *agente-env
+      OTEL_SERVICE_NAME: agent-eval
+      KAFKA_BROKERS: kafka:9092
+      SCENARIOS_DIR: /scenarios
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: agent-worker }
+    networks: [agente, app, plataforma, dados, observabilidade]
+
   smoke:
     profiles: [tools]
     build:
@@ -1069,6 +1404,8 @@ services:
       CASES_URL: http://casos:8080
       POLICY_URL: http://politicas:8080
       RAG_URL: http://rag-api:8080
+      AGENT_URL: http://agente:8080
+      LANGFUSE_URL: http://langfuse-web:3000
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
     volumes:
       - type: volume
