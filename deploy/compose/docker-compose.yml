@@ -496,6 +496,7 @@ services:
       ALLOWED_CLIENTS: antifraude
       MODEL_RELOAD_S: "30"
       OMP_NUM_THREADS: "1" # uma requisição por vez por núcleo: o pool OpenMP só atrapalha aqui
+      INFERENCE_WORKERS: "2" # 2 processos: um só não segura 120 TPS com a CPU disputada
     mem_limit: 320m
     networks: [app, plataforma, observabilidade]
     healthcheck:
