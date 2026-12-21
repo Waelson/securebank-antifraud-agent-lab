@@ -1234,7 +1234,7 @@ services:
       # fase 6: worker autônomo e saída só pelo proxy (o gRPC do OTel lê no_proxy minúsculo)
       MCP_MED_URL: http://mcp-med:8080
       AGENT_WORKER: "1"
-      AGENT_WORKER_MAX_PER_HOUR: ${AGENT_WORKER_MAX_PER_HOUR:-120}
+      AGENT_WORKER_MAX_PER_HOUR: ${AGENT_WORKER_MAX_PER_HOUR:-600}
       KAFKA_BROKERS: kafka:9092
       HTTPS_PROXY: http://egress-proxy:3128
       NO_PROXY: &no-proxy localhost,127.0.0.1,mcp-casos,mcp-clientes,mcp-conhecimento,mcp-med,keycloak.localhost,vault,kafka,langfuse-web,otel-collector

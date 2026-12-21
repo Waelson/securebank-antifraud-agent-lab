@@ -15,6 +15,8 @@
 // Fase 4 (fase4.go): RAG multi-tenant com curador, vigência, injection, RLS e relevância mínima.
 // Fase 5 (fase5.go): agente assistido por token exchange, citações válidas, isolamento do
 // caso pela política mcp.ferramentas, Langfuse sem PII e o mesmo trace_id em tudo.
+// Fase 6 (fase6.go): agente autônomo por case.opened, MED automático dentro dos limites da
+// política med.autonomia, limite diário atômico, kill switches e evento duplicado.
 // Fase 2 (fase2.go): champion no MLflow com as métricas e os critérios do teste, decisões
 // com o modelo e p99 do /fraud/evaluate abaixo de 150 ms. Subcomandos:
 //
@@ -24,6 +26,7 @@
 //	smoke fase3          só a fase 3 (make check-fase3)
 //	smoke fase4          só a fase 4, RAG multi-tenant (make check-fase4)
 //	smoke fase5          só a fase 5, agente assistido (make check-fase5)
+//	smoke fase6          só a fase 6, agente autônomo (make check-fase6)
 //	smoke rag-seed       conteúdo inicial do RAG pela pipeline do curador (make rag-seed)
 //	smoke nao-avaliado   transferências com o antifraude parado (make check-nao-avaliado)
 package main
@@ -70,6 +73,9 @@ func main() {
 	if mode == "fase3" || mode == "fase4" || mode == "fase5" || mode == "rag-seed" {
 		timeout = 8 * time.Minute
 	}
+	if mode == "fase6" {
+		timeout = 18 * time.Minute
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	shutdown, err := otelx.Setup(ctx, "smoke-test", "0.1.0")
@@ -100,6 +106,11 @@ func main() {
 		token := labToken(ctx)
 		fase5(ctx, token)
 		finish("Fase 5 OK")
+		return
+	case "fase6":
+		token := labToken(ctx)
+		fase6(ctx, token)
+		finish("Fase 6 OK")
 		return
 	case "rag-seed":
 		ragSeed(ctx)
