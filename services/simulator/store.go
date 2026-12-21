@@ -191,6 +191,16 @@ func (s *Store) Runs(ctx context.Context, limit int) ([]*RunRow, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (*RunRow, error) { return scanRun(r) })
 }
 
+// LastSimulatedAt é o instante simulado mais recente já enviado (zero se não houver).
+func (s *Store) LastSimulatedAt(ctx context.Context) (time.Time, error) {
+	var t *time.Time
+	err := s.DB.QueryRow(ctx, `SELECT max(simulated_at) FROM run_transfers`).Scan(&t)
+	if err != nil || t == nil {
+		return time.Time{}, err
+	}
+	return t.UTC(), nil
+}
+
 // FailOrphans marca como failed as execuções que ficaram "running" de um processo anterior.
 func (s *Store) FailOrphans(ctx context.Context) (int64, error) {
 	tag, err := s.DB.Exec(ctx, `UPDATE runs SET status='failed', error='o simulador reiniciou durante a execução',

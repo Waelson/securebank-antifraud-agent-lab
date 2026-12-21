@@ -21,6 +21,13 @@
             "destination_pix_key": { "type": "string", "minLength": 1, "maxLength": 77 },
             "amount_cents": { "type": "integer", "minimum": 1 },
             "device_id": { "type": ["string", "null"], "maxLength": 100 },
+            "geo": {
+              "type": ["object", "null"],
+              "description": "Localização informada pelo canal (fase 2: a feature store usa para a distância de casa).",
+              "additionalProperties": false,
+              "required": ["lat", "lon"],
+              "properties": { "lat": { "type": "number" }, "lon": { "type": "number" } }
+            },
             "scenario_id": { "type": ["string", "null"], "maxLength": 100 },
             "requested_at": { "type": "string", "format": "date-time", "description": "Momento da transação. No simulador pode ser o relógio simulado." }
           }

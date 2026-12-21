@@ -237,7 +237,7 @@ components:
         instances_per_scenario: { type: integer, minimum: 1, maximum: 1000, description: Padrão 1 }
         account_ids: { type: array, items: { type: string, format: uuid }, description: Vazio = todas }
         step_up_mode: { type: string, enum: [auto, manual], description: Padrão auto }
-        simulated_start: { type: string, format: date-time, description: "Início do relógio simulado (padrão = agora). O relógio anda pelos eventos: tráfego normal com 3 PIX por cliente por dia e os intervalos dos cenários." }
+        simulated_start: { type: string, format: date-time, description: "Início do relógio simulado (padrão = agora, ou 1 minuto depois do último instante simulado já enviado, se ele estiver no futuro: o relógio nunca volta). O relógio anda pelos eventos: tráfego normal com 3 PIX por cliente por dia e os intervalos dos cenários." }
     Run:
       type: object
       properties:

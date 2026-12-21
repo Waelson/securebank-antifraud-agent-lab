@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -141,5 +144,43 @@ func TestScenarioModeShapes(t *testing.T) {
 	}
 	if len(payers) < 6 {
 		t.Fatalf("conta laranja precisa de pagadores distintos: %d", len(payers))
+	}
+}
+
+func TestDatasetIsDeterministicAndOrdered(t *testing.T) {
+	sc, err := LoadScenarios("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc, _ := time.LoadLocation("America/Sao_Paulo")
+	cfg := DatasetConfig{Days: 3, Customers: 200, FraudRatio: 0.05, Seed: 9, Start: time.Date(2026, 6, 1, 3, 0, 0, 0, time.UTC)}
+	var b1, b2 bytes.Buffer
+	s1, err := WriteDataset(context.Background(), &b1, cfg, sc, loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteDataset(context.Background(), &b2, cfg, sc, loc); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(b1.Bytes(), b2.Bytes()) {
+		t.Fatal("mesma seed deveria gerar o mesmo dataset")
+	}
+	if s1.Rows < 1000 || s1.Fraud == 0 || s1.Fraud == s1.Rows {
+		t.Fatalf("dataset estranho: %+v", s1)
+	}
+	dec := json.NewDecoder(&b1)
+	var prev time.Time
+	for {
+		var row DatasetRow
+		if err := dec.Decode(&row); err != nil {
+			break
+		}
+		if row.RequestedAt.Before(prev) {
+			t.Fatal("linhas fora da ordem do relógio simulado")
+		}
+		prev = row.RequestedAt
+		if row.Destination["key_created_at"] == nil || row.Label < 0 || row.Label > 1 {
+			t.Fatalf("linha incompleta: %+v", row)
+		}
 	}
 }

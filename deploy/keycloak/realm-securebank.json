@@ -184,6 +184,19 @@
       "protocol": "openid-connect"
     },
     {
+      "clientId": "api-ml-inferencia",
+      "name": "Audiência api-ml-inferencia",
+      "description": "Só define o aud exigido pela inferência do modelo; não faz login.",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "protocol": "openid-connect"
+    },
+    {
       "clientId": "bff-analise",
       "enabled": true,
       "publicClient": false,
@@ -508,6 +521,46 @@
           "protocolMapper": "oidc-audience-mapper",
           "config": {
             "included.client.audience": "api-spi",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "antifraude",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KC_SECRET_ANTIFRAUDE}",
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect",
+      "attributes": {},
+      "protocolMappers": [
+        {
+          "name": "actor_type",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "actor_type",
+            "claim.value": "service",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "aud-api-ml-inferencia",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-ml-inferencia",
             "access.token.claim": "true",
             "id.token.claim": "false",
             "introspection.token.claim": "true"
@@ -862,6 +915,14 @@
       "username": "service-account-core",
       "enabled": true,
       "serviceAccountClientId": "core",
+      "realmRoles": [
+        "default-roles-securebank"
+      ]
+    },
+    {
+      "username": "service-account-antifraude",
+      "enabled": true,
+      "serviceAccountClientId": "antifraude",
       "realmRoles": [
         "default-roles-securebank"
       ]

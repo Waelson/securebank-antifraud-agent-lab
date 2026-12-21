@@ -1,0 +1,32 @@
+[project]
+name = "securebank-ml"
+version = "0.2.0"
+description = "Motor antifraude com ML (fase 2): features online/offline, treino XGBoost + MLflow, inferência e feature store"
+requires-python = ">=3.12"
+dependencies = [
+    "securebank-common",
+    "numpy>=2.1",
+    "xgboost-cpu>=3.0",
+    "tzdata>=2025.1",
+    # treino
+    "optuna>=4.2",
+    "mlflow-skinny>=3.1",
+    # inferência e feature store
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+    "httpx>=0.28",
+    "pyjwt[crypto]>=2.10",
+    "redis>=5.2",
+    "confluent-kafka>=2.8",
+    "opentelemetry-instrumentation-fastapi>=0.51b0",
+]
+
+[project.scripts]
+securebank-ml = "securebank_ml.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/securebank_ml"]

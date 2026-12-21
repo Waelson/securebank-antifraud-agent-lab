@@ -7,33 +7,46 @@ agente investigador (RAG). PIX, SPI/BACEN e MED são simulados e todos os dados 
 Referências: documento de arquitetura e plano de implementação (oito fases). Este repositório
 implementa uma fase por PR.
 
-## Estado atual: fase 1 (core e simulador)
+## Estado atual: fase 2 (motor antifraude com ML)
 
-A fundação sobe a plataforma (Keycloak, Vault, Kafka, auditoria, OTel). A fase 1 põe o
-primeiro fluxo de negócio em cima dela: simulador → core de conta corrente → antifraude
-provisório (regras + score) → SPI simulado, com todo evento auditado e com trace.
+A fundação sobe a plataforma (Keycloak, Vault, Kafka, auditoria, OTel). A fase 1 pôs o
+primeiro fluxo de negócio em cima dela (simulador → core → antifraude → SPI). A fase 2 troca
+o antifraude provisório por um modelo XGBoost servido a partir do MLflow, com features em
+Redis e faixas de decisão por segmento.
+
+```
+core ──POST /fraud/evaluate──▶ antifraude (Go, gateway) ──MGET──▶ Redis (feature store)
+                                   │  regras duras primeiro (chave marcada, lista de bloqueio)
+                                   └──POST /score──▶ ml-inferencia (Python) ◀── MLflow (champion/challenger)
+Kafka pix.transfer.requested ──▶ ml-featurestore (Python) ──▶ Redis
+```
 
 | Peça | O que tem |
 |---|---|
-| Contratos (`contracts/`) | OpenAPI 3.1 do core, do antifraude, do SPI e do simulador; schemas `pix.transfer.requested`, `fraud.evaluated`, `pix.transfer.decided`, `simulation.run_started/finished` |
-| Core (`services/core`) | contas, chaves PIX, DICT simulado, razão de partidas dobradas (só inclusão), `POST /pix/transfers` com `Idempotency-Key`, reserva de saldo e limite diário, antifraude com timeout de 150 ms (sem resposta = `NOT_EVALUATED`, sempre aprova), step-up com expiração, outbox com traceparent, liquidação e devolução no SPI |
-| Antifraude provisório (`services/fraud`) | regras duras (chave marcada, lista de bloqueio) + score de regras com motivos, faixas por segmento (`faixas-v1`), contrato final (o modelo de ML entra na fase 2) |
-| SPI simulado (`services/spi`) | liquidação idempotente com E2E id, devolução (MED ou operacional) |
-| Simulador (`services/simulator`) | contas sintéticas por segmento (laranjas, vítimas, recebedores), cenários em YAML (conta laranja, falsa central, account takeover, pequenas em sequência, recebedor novo de madrugada e ruídos), relógio simulado, seed, `simulation_run_id`, log ao vivo (SSE), descarte da execução, placar esperado × decidido com p50/p99 |
-| BFF + UI (`services/bff`, `ui/simulador`) | OIDC com PKCE, sessão em cookie httpOnly, token só no servidor; UI React/TypeScript com execução, cenários, contas, log ao vivo com link para o Jaeger e placar |
-| Fundação | PostgreSQL, Redis, Kafka, Schema Registry, Keycloak (realm como código + `keycloak-sync`), Vault + AppRole por serviço, auditoria com hash encadeado, OTel Collector, Jaeger, Prometheus, Grafana |
+| Dataset (`simulator dataset`) | 90 dias simulados, 1.500 clientes, 2% de fraude, com o corpo exato do `/fraud/evaluate` mais rótulo e cenário; recebedores legítimos com chave nova, laranjas com chave antiga e rotação de laranjas, para o modelo não aprender um atalho |
+| Features (`python/securebank-ml`) | 23 features ponto no tempo (velocidade 1 h/24 h, valor × média do cliente e do segmento, recebedor novo, idade da chave, aparelho novo, distância, horário...). O mesmo código calcula offline (replay) e online (estado no Redis); um teste compara os dois |
+| Feature store (`ml-featurestore`) | consome `pix.transfer.requested`, grava o estado por cliente e por chave (hash da chave, LGPD) no Redis, idempotente por `transfer_id` |
+| Treino (`ml-train`) | divisão temporal, Optuna, `scale_pos_weight`, calibração isotônica num trecho separado, faixas propostas, relatório por cenário e por segmento, PSI de referência, e um segundo modelo sem o cenário `pequenas-em-sequencia` para medir o que nunca foi visto. Tudo no MLflow |
+| Inferência (`ml-inferencia`) | FastAPI com token do Keycloak (só o client `antifraude`), champion decide, challenger roda em shadow e nunca decide, troca de modelo pelo alias do registry em até 30 s, motivos por TreeSHAP só acima do corte `flag` do segmento |
+| Gateway (`services/fraud`) | regras duras → Redis → modelo → faixas `faixas-v2`; Redis ou modelo fora do ar = 503, e o core aprova como `NOT_EVALUATED` (sem fallback silencioso para regras) |
+| Observabilidade | painel Grafana "SecureBank: modelo antifraude" com PSI, concordância do shadow, decisões por faixa, distribuição do score, latência e atraso do feature store |
 
 ## Como rodar
 
-Pré-requisitos: Docker Desktop com pelo menos 4 GB (a fase 1 soma uns 200 MB à fundação;
-o Jaeger guarda no máximo 4 mil traces em memória), `make`, e Go 1.27+, `uv` e `pnpm` só para
-rodar os testes fora dos containers.
+Pré-requisitos: Docker Desktop com pelo menos 4 GB. Tudo no ar ocupa perto de 2,9 GB: a
+fase 2 soma uns 410 MB (MLflow ~220 MB, inferência ~120 MB, feature store ~70 MB), e o job de
+treino usa uns 400 MB enquanto roda e sai. O Jaeger guarda no máximo 4 mil traces em memória.
+`make`, e Go 1.27+, `uv` e `pnpm` só para rodar os testes fora dos containers.
 
 ```sh
 make env     # gera deploy/compose/.env com segredos aleatórios (fora do Git)
-make up      # sobe tudo na ordem e espera ficar saudável
-make smoke   # fundação + fase 1 (idempotência e uma execução curta do simulador)
+make up      # sobe tudo na ordem e espera ficar saudável (a 1ª vez treina o modelo: ~2 min)
+make smoke   # fundação + fase 1 + fase 2 (execuções curtas do simulador)
 make check-fase1          # execução de 10 mil transações: total do core = total da auditoria
+make check-fase2 N=2000   # champion no MLflow, decisões do modelo, p99 < 150 ms
+make ml-train             # treina um modelo novo como challenger (shadow), SEED=7 por padrão
+make ml-compare RUN=<id>  # champion × challenger numa execução do simulador (vai pro MLflow)
+make ml-promote           # challenger vira champion; o antigo fica com o alias "previous"
 make check-nao-avaliado   # para o antifraude e confere que o core aprova como NOT_EVALUATED
 make stats   # memória por container
 make down    # para (mantém os dados);  make clean apaga também os volumes
@@ -44,7 +57,8 @@ make down    # para (mantém os dados);  make clean apaga também os volumes
 | http://localhost:5174 | UI do simulador (`fabio.operador`, papel `operador_simulacao`) |
 | http://keycloak.localhost:8080/admin | Console do Keycloak (`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` do `.env`) |
 | http://localhost:16686 | Jaeger |
-| http://localhost:3000 | Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`), painel "SecureBank: plataforma" |
+| http://localhost:3000 | Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`), painéis "SecureBank: plataforma" e "SecureBank: modelo antifraude" |
+| http://localhost:5000 | MLflow (experimentos, métricas do teste, relatórios e o registry `antifraude-xgb`) |
 | http://localhost:8200 | Vault (token `VAULT_DEV_ROOT_TOKEN`) |
 | http://localhost:8090 | API de auditoria (exige token com o papel `auditor`) |
 | http://localhost:8091 | API do core, para inspeção (exige token com audiência `api-core`) |
@@ -61,6 +75,23 @@ O endereço do Keycloak é `keycloak.localhost` para o navegador e para os conta
 `iss` do token ser o mesmo nos dois lados. Navegadores e o `curl` já resolvem `*.localhost`
 para 127.0.0.1.
 
+### O modelo
+
+O primeiro `make up` gera o dataset (uns 5 s) e treina o champion (uns 80 s com 2 threads e
+15 tentativas do Optuna) no volume `ml-data`. Nas próximas subidas o `ml-train` vê que já há
+champion e sai na hora. `make env` acrescenta ao `.env` as chaves novas que faltarem
+(`KC_SECRET_ANTIFRAUDE`), sem mexer nas existentes.
+
+O feature store começa vazio, e um cliente sem histórico parece "recebedor novo, aparelho
+novo" em toda transação: os primeiros PIX de cada cliente saem com mais alertas. É o cold
+start de qualquer feature store. O `make check-fase2` passa 3 mil transações legítimas antes
+de medir (`SMOKE_WARMUP=0` desliga). O relógio simulado continua de uma execução para a outra
+(nunca volta), senão o histórico de uma execução anterior ficaria "no futuro" e não contaria.
+
+O critério "recall de pelo menos 85% no bloqueio" foi lido como: a fraude é parada se sai
+`BLOCKED`, ou se sai `STEP_UP` e o cliente não confirma (no cenário de falsa central a vítima
+confirma, então step-up não segura). Só `BLOCKED` aparece à parte nos relatórios.
+
 ### Chave da OpenAI
 
 Só é usada a partir da fase 5. Ela fica no Vault, nunca no código: `make vault-openai` pede a
@@ -73,6 +104,16 @@ grava a cada subida.
 `ana.n1`, `bruno.n2`, `carla.supervisora`, `diego.gestor`, `elisa.auditora`, `fabio.operador`,
 `gabi.curadora`, `hugo.contribuidor`, `iris.admin`, todos com a senha `KC_TEST_USER_PASSWORD`
 do `.env`. No primeiro login cada um configura o TOTP (MFA obrigatório).
+
+## Critério de pronto da fase 2
+
+| Critério | Resultado no teste (últimos 15 dias do dataset) | Como conferir |
+|---|---|---|
+| p99 do `fraud/evaluate` abaixo de 150 ms no TPS alvo do simulador | 72 ms a 120 TPS (p50 7 ms), visto pelo core | `make check-fase2` |
+| Cortes calibrados: no máximo 5% de marcadas e recall de pelo menos 85% no bloqueio | 3,0% de alertas, 93% de recall (85% só com `BLOCKED`) | `make check-fase2`; MLflow, métricas `test_*` |
+| AUC-PR, recall e valor salvo no MLflow para o modelo v1 | AUC-PR 0,97, valor salvo R$ 1,8 mi, perdido R$ 70 mil | MLflow, experimento `antifraude` |
+| Modelo novo roda em shadow sem afetar decisões | challenger devolve `shadow_score` em `fraud.evaluated` e métrica de concordância | `make ml-train`, depois `make ml-compare RUN=<id>` |
+| Cenário fora do treino medido e registrado | `pequenas-em-sequencia`: 12% de recall sem o cenário no treino (49% com outro seed), 97% com ele | MLflow, `holdout_recall_stop` e `holdout_recall_stop_com_o_cenario` |
 
 ## Critério de pronto da fase 1
 
@@ -106,13 +147,14 @@ contracts/openapi/     OpenAPI 3.1 das APIs
 deploy/jaeger/         config do Jaeger (memória limitada)
 services/audit/        serviço de auditoria
 services/core/         core de conta corrente
-services/fraud/        antifraude provisório (regras + score)
+services/fraud/        antifraude: gateway (regras duras + feature store + modelo + faixas)
 services/spi/          SPI simulado
 services/simulator/    simulador (cenários em scenarios/*.yaml)
 services/bff/          BFF genérico (OIDC + PKCE) que serve a UI
 services/tools/        contracts-init, realm-sync e smoke
 ui/simulador/          UI React/TypeScript do simulador
-python/                pacotes Python (uv workspace)
+python/                pacotes Python (uv workspace); securebank-ml = features, treino, inferência
+deploy/mlflow/         imagem do MLflow (servidor num processo só)
 policies/              políticas Rego (a partir da fase 3)
 docs/adr/              decisões
 ```

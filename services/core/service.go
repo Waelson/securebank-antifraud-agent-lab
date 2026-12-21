@@ -242,7 +242,7 @@ func (s *Service) reserve(ctx context.Context, tx pgx.Tx, clientID string, req C
 	env, err := kafkax.NewEnvelope(ctx, "pix.transfer.requested", "1.0", "core", map[string]any{
 		"transfer_id": t.TransferID, "source_account_id": t.SourceAccountID, "customer_id": t.CustomerID,
 		"segment": t.Segment, "destination_pix_key": t.DestinationPixKey, "amount_cents": t.AmountCents,
-		"device_id": req.DeviceID, "scenario_id": req.ScenarioID, "requested_at": t.RequestedAt,
+		"device_id": req.DeviceID, "geo": req.Geo, "scenario_id": req.ScenarioID, "requested_at": t.RequestedAt,
 	})
 	if err != nil {
 		return nil, err

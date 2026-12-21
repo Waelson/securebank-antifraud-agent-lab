@@ -1,18 +1,24 @@
-// Motor antifraude provisório (fase 1): regras rígidas e score por regras, com o
-// contrato final do POST /fraud/evaluate e publicação de fraud.evaluated.
+// Gateway do motor antifraude (fase 2): regras duras + feature store (Redis) + inferência
+// do XGBoost (Python) + faixas por segmento, atrás do contrato do POST /fraud/evaluate, e
+// publicação de fraud.evaluated (com o shadow_score do challenger, quando houver).
 package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"time"
-	_ "time/tzdata"
 
+	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
@@ -26,7 +32,7 @@ import (
 
 const (
 	serviceName = "antifraude"
-	version     = "0.1.0"
+	version     = "0.2.0"
 )
 
 func main() { svcx.Main(serviceName, map[string]svcx.Command{"serve": serve}) }
@@ -58,13 +64,36 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	loc, err := time.LoadLocation(config.String("FRAUD_TIMEZONE", "America/Sao_Paulo"))
+	blocklist := map[string]bool{}
+	for _, k := range config.List("FRAUD_BLOCKLIST", nil) {
+		blocklist[k] = true
+	}
+
+	vc, err := svcx.VaultLogin(ctx)
 	if err != nil {
 		return err
 	}
-	engine := NewEngine(bands, config.List("FRAUD_BLOCKLIST", nil), loc)
+	issuer := config.MustString("OIDC_ISSUER")
+	rs, err := vc.KV(ctx, config.String("VAULT_REDIS_SECRET", "fraud/redis"))
+	if err != nil {
+		return err
+	}
+	rdb := redis.NewClient(&redis.Options{
+		Addr: rs["host"] + ":" + rs["port"], Password: rs["password"],
+		ReadTimeout: config.Duration("FRAUD_REDIS_TIMEOUT", 30*time.Millisecond), DialTimeout: time.Second,
+		PoolSize: 32, MinIdleConns: 4,
+	})
+	defer rdb.Close()
+	mlTimeout := config.Duration("FRAUD_ML_TIMEOUT", 100*time.Millisecond)
+	mlHTTP, _, err := svcx.ServiceClient(ctx, vc, config.String("VAULT_KEYCLOAK_SECRET", "fraud/keycloak"), issuer, mlTimeout)
+	if err != nil {
+		return err
+	}
+	ml := &MLClient{URL: config.String("ML_URL", "http://ml-inferencia:8080"), HTTP: mlHTTP}
+	gw := &Gateway{Bands: bands, Blocklist: blocklist, State: RedisState{R: rdb}, ML: ml}
+	go warmUp(ctx, ml)
 
-	verifier, err := auth.NewVerifier(ctx, auth.Config{Issuer: config.MustString("OIDC_ISSUER"),
+	verifier, err := auth.NewVerifier(ctx, auth.Config{Issuer: issuer,
 		JWKSURL: config.String("OIDC_JWKS_URL", ""), Audience: config.String("OIDC_AUDIENCE", "api-fraude")})
 	if err != nil {
 		return err
@@ -79,8 +108,10 @@ func serve(ctx context.Context) error {
 
 	meter := otel.Meter(serviceName)
 	evals, _ := meter.Int64Counter("fraud.evaluations", metric.WithDescription("Avaliações por decisão e segmento"))
-	scores, _ := meter.Float64Histogram("fraud.score", metric.WithDescription("Distribuição do score"),
-		metric.WithExplicitBucketBoundaries(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1))
+	scores, _ := meter.Float64Histogram("fraud.score", metric.WithDescription("Distribuição do score (champion)"),
+		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9, 1))
+	failures, _ := meter.Int64Counter("fraud.failures", metric.WithDescription("Avaliações sem resposta (o core assume NOT_EVALUATED)"))
+	shadowDec, _ := meter.Int64Counter("fraud.shadow.decisions", metric.WithDescription("Decisão do challenger em shadow: igual ou diferente da do champion"))
 	dropped, _ := meter.Int64Counter("fraud.events.dropped", metric.WithDescription("fraud.evaluated descartados com a fila cheia"))
 
 	// A publicação não entra no tempo de resposta: fila com alguns publicadores.
@@ -94,23 +125,13 @@ func serve(ctx context.Context) error {
 			}
 		}()
 	}
-	go func() {
-		t := time.NewTicker(time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				c, p := engine.Prune(8 * 24 * time.Hour)
-				slog.Info("estado do motor", "clientes", c, "recebedores", p)
-			}
-		}
-	}()
 
 	tracer := otel.Tracer(serviceName)
 	mux := http.NewServeMux()
-	httpx.Health(mux, map[string]httpx.Check{"kafka": producer.Ping})
+	httpx.Health(mux, map[string]httpx.Check{
+		"kafka": producer.Ping,
+		"redis": func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+	})
 	mux.Handle("POST /fraud/evaluate", verifier.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		c, _ := auth.FromContext(r.Context())
@@ -118,37 +139,62 @@ func serve(ctx context.Context) error {
 			httpx.Error(w, http.StatusForbidden, "forbidden", "client não autorizado a pedir avaliação")
 			return
 		}
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+		if err != nil {
+			httpx.Error(w, http.StatusRequestEntityTooLarge, "invalid_request", "corpo grande demais")
+			return
+		}
 		var req Request
-		if !httpx.DecodeJSON(w, r, &req, 16<<10) {
+		if err := json.Unmarshal(raw, &req); err != nil {
+			httpx.Error(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 		if req.TransferID == "" || req.CustomerID == "" || req.Destination.PixKey == "" || req.AmountCents < 1 || req.RequestedAt.IsZero() {
 			httpx.Error(w, http.StatusBadRequest, "invalid_request", "transfer_id, customer_id, destination.pix_key, amount_cents e requested_at são obrigatórios")
 			return
 		}
-		_, span := tracer.Start(r.Context(), "fraud.rules_and_score")
-		res := engine.Evaluate(req)
-		span.SetAttributes(attribute.String("transfer_id", req.TransferID), attribute.String("decision", res.Decision),
-			attribute.Float64("score", res.Score), attribute.String("model_version", res.ModelVersion),
-			attribute.String("policy_version", res.PolicyVersion))
+		sctx, span := tracer.Start(r.Context(), "fraud.evaluate", trace.WithAttributes(attribute.String("transfer_id", req.TransferID)))
+		res, err := gw.Evaluate(sctx, req, raw)
+		if err != nil {
+			kind := "model"
+			if errors.Is(err, ErrState) {
+				kind = "feature_store"
+			}
+			span.RecordError(err)
+			span.SetStatus(codes.Error, kind)
+			span.End()
+			failures.Add(r.Context(), 1, metric.WithAttributes(attribute.String("kind", kind)))
+			slog.Warn("avaliação sem resposta", "transfer_id", req.TransferID, "erro", err)
+			httpx.Error(w, http.StatusServiceUnavailable, kind+"_unavailable", err.Error())
+			return
+		}
+		span.SetAttributes(attribute.String("decision", res.Decision), attribute.Float64("score", res.Score),
+			attribute.String("model_version", res.ModelVersion), attribute.String("policy_version", res.PolicyVersion))
 		span.End()
 		res.LatencyMs = float64(time.Since(start).Microseconds()) / 1000
 		httpx.JSON(w, http.StatusOK, res)
 
-		attrs := metric.WithAttributes(attribute.String("decision", res.Decision), attribute.String("segment", req.Segment))
+		attrs := metric.WithAttributes(attribute.String("decision", res.Decision), attribute.String("segment", req.Segment),
+			attribute.String("model_version", res.ModelVersion))
 		evals.Add(r.Context(), 1, attrs)
-		scores.Record(r.Context(), res.Score, attrs)
+		if res.ModelVersion != RulesModelVersion {
+			scores.Record(r.Context(), res.Score, attrs)
+		}
+		if res.ShadowScore != nil {
+			shadowDec.Add(r.Context(), 1, metric.WithAttributes(attribute.String("model_version", res.ShadowVersion),
+				attribute.String("agree", strconv.FormatBool(res.ShadowDecision == res.Decision))))
+		}
 		env, err := kafkax.NewEnvelope(r.Context(), "fraud.evaluated", "1.0", serviceName, map[string]any{
 			"transfer_id": res.TransferID, "segment": req.Segment, "score": res.Score, "decision": res.Decision,
 			"reasons": res.Reasons, "rules_hit": res.RulesHit, "model_version": res.ModelVersion,
-			"policy_version": res.PolicyVersion, "shadow_score": nil, "latency_ms": res.LatencyMs,
+			"policy_version": res.PolicyVersion, "shadow_score": res.ShadowScore, "latency_ms": res.LatencyMs,
 		})
 		if err != nil {
 			return
 		}
 		env.SimulationRunID = req.SimulationRunID
 		env.Actor = &kafkax.Actor{Type: "service", ID: serviceName}
-		pctx := trace.ContextWithSpanContext(context.Background(), trace.SpanContextFromContext(r.Context()))
+		pctx := trace.ContextWithSpanContext(context.Background(), trace.SpanContextFromContext(sctx))
 		select {
 		case queue <- published{ctx: pctx, env: env, key: res.TransferID}:
 		default:
@@ -160,4 +206,26 @@ func serve(ctx context.Context) error {
 	err = svcx.Serve(ctx, srv)
 	close(queue)
 	return err
+}
+
+// warmUp pede o primeiro token do Keycloak e abre a conexão com a inferência antes do
+// tráfego: senão a primeira avaliação gastaria o orçamento de 150 ms nisso.
+func warmUp(ctx context.Context, ml *MLClient) {
+	for i := 0; i < 60 && ctx.Err() == nil; i++ {
+		c, cancel := context.WithTimeout(ctx, 5*time.Second)
+		req, _ := http.NewRequestWithContext(c, http.MethodGet, ml.URL+"/model", nil)
+		client := *ml.HTTP
+		client.Timeout = 5 * time.Second
+		resp, err := client.Do(req)
+		cancel()
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				slog.Info("inferência alcançada", "url", ml.URL)
+				return
+			}
+		}
+		time.Sleep(2 * time.Second)
+	}
+	slog.Warn("inferência ainda não respondeu; as avaliações vão sair NOT_EVALUATED até ela subir")
 }

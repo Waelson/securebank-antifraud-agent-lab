@@ -15,6 +15,7 @@
     "destination_pix_key": "+5511999990001",
     "amount_cents": 125000,
     "device_id": "dev-7f3a",
+    "geo": { "lat": -23.55, "lon": -46.63 },
     "scenario_id": "conta-laranja",
     "requested_at": "2026-12-20T03:12:00Z"
   }

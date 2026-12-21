@@ -9,10 +9,13 @@
 //  5. o mesmo trace aparece no Jaeger, com spans do produtor e da auditoria.
 //
 // Fase 1 (fase1.go): idempotência no core e uma execução curta do simulador, com o total
-// do core igual ao da auditoria. Subcomandos:
+// do core igual ao da auditoria.
+// Fase 2 (fase2.go): champion no MLflow com as métricas e os critérios do teste, decisões
+// com o modelo e p99 do /fraud/evaluate abaixo de 150 ms. Subcomandos:
 //
-//	smoke                fundação + fase 1 com uma execução de 300 transações
+//	smoke                fundação + fases 1 e 2, com execuções de 300 transações
 //	smoke fase1 -n 10000 só a fase 1, com uma execução de N transações
+//	smoke fase2 -n 2000  só a fase 2 (make check-fase2)
 //	smoke nao-avaliado   transferências com o antifraude parado (make check-nao-avaliado)
 package main
 
@@ -65,6 +68,11 @@ func main() {
 		token := labToken(ctx)
 		fase1(ctx, token, n)
 		finish("Fase 1 OK")
+		return
+	case "fase2":
+		token := labToken(ctx)
+		fase2(ctx, token, n)
+		finish("Fase 2 OK")
 		return
 	case "nao-avaliado":
 		token := labToken(ctx)
@@ -159,7 +167,9 @@ func main() {
 
 	fmt.Println()
 	fase1(ctx, token, n)
-	finish("Fundação e fase 1 OK")
+	fmt.Println()
+	fase2(ctx, token, n)
+	finish("Fundação, fase 1 e fase 2 OK")
 }
 
 func parseArgs() (string, int) {

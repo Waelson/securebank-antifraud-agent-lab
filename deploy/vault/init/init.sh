@@ -102,8 +102,17 @@ put_client() { # serviço client_id variável
 }
 put_client lab-smoke     lab-smoke     KC_SECRET_LAB_SMOKE
 put_client core          core          KC_SECRET_CORE
+put_client fraud         antifraude    KC_SECRET_ANTIFRAUDE
 put_client simulator     simulador     KC_SECRET_SIMULADOR
 put_client bff-simulador bff-simulador KC_SECRET_BFF_SIMULADOR
+
+# Senha do Redis (feature store, fase 2): só para quem lê ou grava o estado das features.
+if [ -n "${REDIS_PASSWORD:-}" ]; then
+  for svc in fraud ml-featurestore; do
+    vault kv put "secret/$svc/redis" host=redis port=6379 password="$REDIS_PASSWORD" >/dev/null
+    log "  redis: secret/$svc/redis"
+  done
+fi
 
 # Chave da OpenAI: só no Vault, lida pelo worker do agente (fase 5).
 if [ -n "${OPENAI_API_KEY:-}" ]; then

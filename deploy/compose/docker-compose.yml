@@ -1,4 +1,4 @@
-# SecureBank Antifraude: fundação da plataforma (fase de fundação do plano).
+# SecureBank Antifraude: fundação, fase 1 (core e simulador) e fase 2 (motor com ML).
 #
 #   make env   gera o .env com segredos aleatórios (fora do Git)
 #   make up    sobe tudo, na ordem, e espera ficar saudável
@@ -14,6 +14,10 @@ x-go-build: &go-build
 
 x-otel-env: &otel-env
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+
+x-ml-build: &ml-build
+  context: ../..
+  dockerfile: python/Dockerfile
 
 networks:
   borda: {}            # navegador -> UIs, BFFs, Keycloak, Jaeger, Grafana
@@ -33,6 +37,8 @@ volumes:
   vault-approle: {}    # role_id/secret_id por serviço, escritos pelo vault-init
   prometheus-data: {}
   grafana-data: {}
+  mlflow-data: {}      # fase 2: banco (SQLite) e artefatos do MLflow
+  ml-data: {}          # fase 2: dataset de treino gerado pelo simulador
 
 services:
   # ---------------------------------------------------------------- dados
@@ -66,7 +72,10 @@ services:
 
   redis:
     image: redis:8.8.6-alpine
-    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    # Fase 2: feature store. Todas as chaves têm TTL; o teto de memória descarta as menos
+    # usadas antes de o container estourar.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --maxmemory 96mb --maxmemory-policy volatile-lru --requirepass \"$$REDIS_PASSWORD\""]
+    mem_limit: 160m
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?rode make env}
     volumes:
@@ -153,8 +162,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       KC_SECRET_LAB_SMOKE: ${KC_SECRET_LAB_SMOKE}
       KC_SECRET_CORE: ${KC_SECRET_CORE}
+      KC_SECRET_ANTIFRAUDE: ${KC_SECRET_ANTIFRAUDE}
       KC_SECRET_SIMULADOR: ${KC_SECRET_SIMULADOR}
       KC_SECRET_BFF_SIMULADOR: ${KC_SECRET_BFF_SIMULADOR}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:
       - vault-approle:/approle
@@ -186,6 +197,7 @@ services:
       KC_SECRET_BFF_SIMULADOR: ${KC_SECRET_BFF_SIMULADOR}
       KC_SECRET_BFF_RAG: ${KC_SECRET_BFF_RAG}
       KC_SECRET_CORE: ${KC_SECRET_CORE}
+      KC_SECRET_ANTIFRAUDE: ${KC_SECRET_ANTIFRAUDE}
       KC_SECRET_SIMULADOR: ${KC_SECRET_SIMULADOR}
       KC_SECRET_SERVICO_MED: ${KC_SECRET_SERVICO_MED}
       KC_SECRET_RAG_INGESTAO: ${KC_SECRET_RAG_INGESTAO}
@@ -243,6 +255,7 @@ services:
       KC_SECRET_BFF_SIMULADOR: ${KC_SECRET_BFF_SIMULADOR}
       KC_SECRET_BFF_RAG: ${KC_SECRET_BFF_RAG}
       KC_SECRET_CORE: ${KC_SECRET_CORE}
+      KC_SECRET_ANTIFRAUDE: ${KC_SECRET_ANTIFRAUDE}
       KC_SECRET_SIMULADOR: ${KC_SECRET_SIMULADOR}
       KC_SECRET_SERVICO_MED: ${KC_SECRET_SERVICO_MED}
       KC_SECRET_RAG_INGESTAO: ${KC_SECRET_RAG_INGESTAO}
@@ -348,7 +361,101 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # Fase 1. Limites de memória pensados para caber nos ~3 GB que sobram no Docker do Mac;
+  # ---------------------------------------------------------------- fase 2: motor com ML
+  # MLflow (tracking + registry), num processo só (ver deploy/mlflow/serve.sh).
+  mlflow:
+    build:
+      context: ../mlflow
+    image: securebank/mlflow:dev
+    environment:
+      MLFLOW_DISABLE_TELEMETRY: "true"
+      DO_NOT_TRACK: "true"
+    volumes:
+      - mlflow-data:/mlflow
+    mem_limit: 448m
+    ports:
+      - "127.0.0.1:5000:5000"   # UI do MLflow: http://localhost:5000
+    networks: [app, borda]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+    restart: unless-stopped
+
+  # Job: gera o dataset (simulador, 90 dias) se ainda não existe e treina o primeiro modelo
+  # se ainda não há champion. Nas subidas seguintes termina em segundos.
+  # Novo modelo em shadow: make ml-train (vira challenger).
+  ml-train:
+    build: *ml-build
+    image: securebank/ml:dev
+    entrypoint: ["/usr/local/bin/ml-bootstrap"]
+    command: ["--if-missing", "--alias", "champion"]
+    depends_on:
+      mlflow: { condition: service_healthy }
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      ML_NTHREAD: "2"
+      ML_OPTUNA_TRIALS: "15"
+    volumes:
+      - ml-data:/data
+    mem_limit: 1g
+    networks: [app]
+    restart: "no"
+
+  # Inferência: XGBoost em memória, champion decide e challenger roda em shadow.
+  ml-inferencia:
+    image: securebank/ml:dev
+    command: ["serve"]
+    depends_on:
+      ml-train: { condition: service_completed_successfully }
+      keycloak-sync: { condition: service_completed_successfully }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      OIDC_AUDIENCE: api-ml-inferencia
+      ALLOWED_CLIENTS: antifraude
+      MODEL_RELOAD_S: "30"
+      OMP_NUM_THREADS: "1" # uma requisição por vez por núcleo: o pool OpenMP só atrapalha aqui
+    mem_limit: 320m
+    networks: [app, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  # Feature store: pix.transfer.requested -> estado das features no Redis.
+  ml-featurestore:
+    image: securebank/ml:dev
+    command: ["featurestore"]
+    depends_on:
+      ml-train: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      vault-init: { condition: service_completed_successfully, restart: true }
+      redis: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      VAULT_ADDR: http://vault:8200
+      KAFKA_BROKERS: kafka:9092
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: ml-featurestore }
+    mem_limit: 160m
+    networks: [dados, plataforma, observabilidade]
+    restart: unless-stopped
+
+  # Gateway do antifraude: regras duras + Redis + inferência + faixas por segmento.
+  # Limites de memória pensados para caber nos ~3 GB que sobram no Docker do Mac;
   # GOMEMLIMIT faz o coletor do Go trabalhar antes de bater no limite do container.
   antifraude:
     build:
@@ -359,14 +466,26 @@ services:
     depends_on:
       contracts-init: { condition: service_completed_successfully }
       keycloak-sync: { condition: service_completed_successfully }
+      vault-init: { condition: service_completed_successfully, restart: true }
+      redis: { condition: service_healthy }
+      ml-inferencia: { condition: service_healthy }
       otel-collector: { condition: service_started }
     environment:
       <<: *otel-env
       OTEL_SERVICE_NAME: antifraude
+      VAULT_ADDR: http://vault:8200
       KAFKA_BROKERS: kafka:9092
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      ML_URL: http://ml-inferencia:8080
+      FRAUD_ML_TIMEOUT: 100ms     # o core corta em 150 ms
       GOMEMLIMIT: 80MiB
     mem_limit: 128m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: fraud }
     networks: [app, dados, plataforma, observabilidade]
     healthcheck:
       test: ["CMD", "/app", "healthcheck"]
@@ -558,6 +677,17 @@ services:
     networks: [observabilidade, borda]
 
   # ---------------------------------------------------------------- ferramentas (make smoke)
+  # Comparador champion x challenger (make ml-compare RUN=<simulation_run_id>).
+  ml-compare:
+    profiles: [tools]
+    image: securebank/ml:dev
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      KAFKA_BROKERS: kafka:9092
+      FRAUD_BANDS_FILE: /app/services/fraud/bands.json
+      SCENARIOS_DIR: /app/services/simulator/scenarios
+    networks: [app, dados]
+
   smoke:
     profiles: [tools]
     build:
@@ -571,6 +701,8 @@ services:
       AUDIT_URL: http://audit:8080
       CORE_URL: http://core:8080
       SIMULATOR_URL: http://simulador:8080
+      MLFLOW_URL: http://mlflow:5000
+      ML_URL: http://ml-inferencia:8080
       JAEGER_URL: http://jaeger:16686
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
     volumes:
