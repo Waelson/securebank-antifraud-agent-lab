@@ -467,6 +467,7 @@ services:
     volumes:
       - mlflow-data:/mlflow
     mem_limit: 448m
+    cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     ports:
       - "127.0.0.1:5000:5000"   # UI do MLflow: http://localhost:5000
     networks: [app, borda]
@@ -516,6 +517,7 @@ services:
       OMP_NUM_THREADS: "1" # uma requisição por vez por núcleo: o pool OpenMP só atrapalha aqui
       INFERENCE_WORKERS: "2" # 2 processos: um só não segura 120 TPS com a CPU disputada
     mem_limit: 320m
+    cpu_shares: 4096  # caminho do PIX: prioridade na CPU disputada
     networks: [app, plataforma, observabilidade]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"]
@@ -546,6 +548,7 @@ services:
         read_only: true
         volume: { subpath: ml-featurestore }
     mem_limit: 160m
+    cpu_shares: 4096  # caminho do PIX: prioridade na CPU disputada
     networks: [dados, plataforma, observabilidade]
     restart: unless-stopped
 
@@ -575,6 +578,7 @@ services:
       FRAUD_ML_TIMEOUT: 100ms     # o core corta em 150 ms
       GOMEMLIMIT: 80MiB
     mem_limit: 128m
+    cpu_shares: 4096  # caminho do PIX: prioridade na CPU disputada
     volumes:
       - type: volume
         source: vault-approle
@@ -635,6 +639,7 @@ services:
       LAB_MODE: "true"          # aceita simulated_at e /lab/* dos clients do laboratório
       GOMEMLIMIT: 100MiB
     mem_limit: 160m
+    cpu_shares: 4096  # caminho do PIX: prioridade na CPU disputada
     volumes:
       - type: volume
         source: vault-approle
@@ -924,6 +929,7 @@ services:
         read_only: true
         volume: { subpath: rag-processador }
     mem_limit: 192m
+    cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     networks: [app, plataforma, observabilidade]   # app tem saída: chamada à OpenAI
     healthcheck:
       # urllib direto: "securebank-rag healthcheck" importa FastAPI/OTel a cada 5 s e
@@ -1154,6 +1160,7 @@ services:
       AGENT_LLM_PROVIDER: ${AGENT_LLM_PROVIDER:-auto}   # auto | openai | local
       AGENT_MODEL: ${AGENT_MODEL:-gpt-5.4-mini}
     mem_limit: 320m
+    cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     volumes:
       - type: volume
         source: vault-approle
@@ -1184,6 +1191,7 @@ services:
       - ../langfuse/clickhouse/config.xml:/etc/clickhouse-server/config.d/securebank.xml:ro
       - ../langfuse/clickhouse/users.xml:/etc/clickhouse-server/users.d/securebank.xml:ro
     mem_limit: 768m
+    cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     cpus: 0.5  # observabilidade não disputa CPU com o caminho do PIX
     networks: [dados]
     healthcheck:
@@ -1203,6 +1211,7 @@ services:
       - langfuse-s3-data:/data
       - ../langfuse/s3.sh:/s3.sh:ro
     mem_limit: 192m
+    cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     cpus: 0.25  # observabilidade não disputa CPU com o caminho do PIX
     networks: [dados]
     healthcheck:
@@ -1217,6 +1226,7 @@ services:
     command: ["redis-server", "--requirepass", "${LANGFUSE_REDIS_PASSWORD:?rode make env}", "--maxmemory-policy", "noeviction",
               "--save", "", "--appendonly", "no"]
     mem_limit: 64m
+    cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     networks: [dados]
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASS}\" --no-auth-warning ping | grep -q PONG"]
@@ -1265,6 +1275,7 @@ services:
       REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD}
       NODE_OPTIONS: --max-old-space-size=384
     mem_limit: 512m
+    cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     cpus: 0.5  # observabilidade não disputa CPU com o caminho do PIX
     networks: [dados]
     restart: unless-stopped
@@ -1293,6 +1304,7 @@ services:
       LANGFUSE_INIT_USER_NAME: Admin do laboratório
       LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?rode make env}
     mem_limit: 896m
+    cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     cpus: 1.0  # observabilidade não disputa CPU com o caminho do PIX
     ports:
       - "127.0.0.1:3001:3000"   # 3000 é o Grafana
