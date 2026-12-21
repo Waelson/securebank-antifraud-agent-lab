@@ -264,6 +264,7 @@ func autonomoToken(ctx context.Context) (string, error) {
 }
 
 func fase6(ctx context.Context, smokeToken string) {
+	fase6Start = time.Now().UTC()
 	fmt.Println("Fase 6: agente autônomo (worker por evento, MED automático pela política med.autonomia)")
 	fmt.Println(stringsRepeat("-", 60))
 
@@ -509,6 +510,13 @@ func fase6(ctx context.Context, smokeToken string) {
 		step(count["executed"] == 20 && count["denied"] == 1 && limitDeny == 1 && u.Used == used+20,
 			"21 propostas simultâneas, 20 vagas: %d executados, %d negado pelo limite diário (uso %d/%v) %v", count["executed"], limitDeny, u.Used, u.Limit, count)
 
+		// O mcp-med também audita a chamada (agent.action com tool.server = mcp-med).
+		medAction := waitAudit(ctx, n2.T(), elig[0], 20*time.Second, func(r map[string]any) bool {
+			tool, _ := payloadData(r)["tool"].(map[string]any)
+			return r["event_type"] == "agent.action" && tool["server"] == "mcp-med"
+		})
+		step(medAction != nil, "auditoria: agent.action do mcp-med (propose_med) na trilha do caso")
+
 		// 4 (sem caso ao vivo). Limite de valor de R$ 10 pela mesma ferramenta do worker.
 		if denied == nil {
 			lowRel := cloneCfg(relaxed)
@@ -630,8 +638,12 @@ func agentOutputsBy(ctx context.Context, token, caseID, client string) int {
 	return n
 }
 
-// eligibleCases acha n casos abertos, sem responsável, liquidados e sem MED. Gera tráfego com
-// fraude se faltarem.
+// fase6Start marca o início do smoke: o SPI simulado guarda as liquidações só em memória, e
+// um caso de antes de um make up (SPI recriado) tem MED recusado com 404 pelo SPI.
+var fase6Start time.Time
+
+// eligibleCases acha n casos abertos desde o início do smoke, liquidados e sem MED. Gera
+// tráfego com fraude se faltarem.
 func eligibleCases(ctx context.Context, smokeToken, analyst string, n int) []string {
 	var out []string
 	started := ""
@@ -646,22 +658,28 @@ func eligibleCases(ctx context.Context, smokeToken, analyst string, n int) []str
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		out = out[:0]
-		// A fila ordena por prioridade e depois pelos mais antigos: casos velhos de outras
-		// execuções ocupam as primeiras páginas, então percorre até 2000 casos.
-		for off := 0; off < 2000 && len(out) < n; off += 200 {
-			_, raw, _ := send(ctx, http.MethodGet, fmt.Sprintf("%s/cases?view=unassigned&limit=200&offset=%d", casesURL, off), analyst, nil, nil)
+		// view=all vem dos mais novos para os mais velhos; para no primeiro caso de antes do
+		// início do smoke.
+		older := false
+		for off := 0; off < 2000 && len(out) < n && !older; off += 200 {
+			_, raw, _ := send(ctx, http.MethodGet, fmt.Sprintf("%s/cases?view=all&limit=200&offset=%d", casesURL, off), analyst, nil, nil)
 			var list struct {
 				Items []struct {
-					CaseID         string  `json:"case_id"`
-					TransferID     string  `json:"transfer_id"`
-					Status         string  `json:"status"`
-					FinalStatus    string  `json:"final_status"`
-					MEDStatus      *string `json:"med_status"`
-					AgentMEDStatus *string `json:"agent_med_status"`
+					CaseID         string    `json:"case_id"`
+					TransferID     string    `json:"transfer_id"`
+					Status         string    `json:"status"`
+					FinalStatus    string    `json:"final_status"`
+					MEDStatus      *string   `json:"med_status"`
+					AgentMEDStatus *string   `json:"agent_med_status"`
+					OpenedAt       time.Time `json:"opened_at"`
 				} `json:"items"`
 			}
 			_ = json.Unmarshal(raw, &list)
 			for _, it := range list.Items {
+				if it.OpenedAt.Before(fase6Start) {
+					older = true
+					break
+				}
 				if it.Status != "open" || it.FinalStatus != "COMPLETED" || it.MEDStatus != nil || it.AgentMEDStatus != nil {
 					continue
 				}
