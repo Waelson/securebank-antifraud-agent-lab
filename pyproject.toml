@@ -1,4 +1,4 @@
-# Workspace Python (uv). securebank-ml é a fase 2; o agente (fase 5) entra como novo membro.
+# Workspace Python (uv). securebank-ml é a fase 2, securebank-rag a fase 4; o agente (fase 5) entra como novo membro.
 [project]
 name = "securebank-workspace"
 version = "0.1.0"
@@ -9,14 +9,15 @@ dependencies = []
 package = false
 
 [tool.uv.workspace]
-members = ["python/securebank-common", "python/securebank-ml"]
+members = ["python/securebank-common", "python/securebank-ml", "python/securebank-rag"]
 
 [tool.uv.sources]
 securebank-common = { workspace = true }
 securebank-ml = { workspace = true }
+securebank-rag = { workspace = true }
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "fakeredis>=2.26", "securebank-common", "securebank-ml"]
+dev = ["pytest>=8", "ruff>=0.8", "fakeredis>=2.26", "securebank-common", "securebank-ml", "securebank-rag"]
 
 [tool.ruff]
 line-length = 120

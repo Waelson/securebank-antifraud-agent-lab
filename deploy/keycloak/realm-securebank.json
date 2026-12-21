@@ -145,6 +145,19 @@
       "protocol": "openid-connect"
     },
     {
+      "clientId": "api-rag-processador",
+      "name": "Audiência api-rag-processador",
+      "description": "Só define o aud exigido pela API; não faz login.",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "protocol": "openid-connect"
+    },
+    {
       "clientId": "api-auditoria",
       "name": "Audiência api-auditoria",
       "description": "Só define o aud exigido pela API; não faz login.",
@@ -795,8 +808,20 @@
             "id.token.claim": "false",
             "introspection.token.claim": "true"
           }
+        },
+        {
+          "name": "aud-api-rag-processador",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-rag-processador",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
         }
-      ]
+      ],
+      "description": "Serviço rag-api: token de serviço só para chamar o rag-processador (extração, chunks e embeddings)"
     },
     {
       "clientId": "auditoria",
@@ -888,6 +913,20 @@
             "id.token.claim": "false",
             "introspection.token.claim": "true"
           }
+        },
+        {
+          "name": "tenant",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant",
+            "claim.value": "antifraude",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
         }
       ]
     },
@@ -941,6 +980,20 @@
             "access.token.claim": "true",
             "id.token.claim": "false",
             "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "tenant",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant",
+            "claim.value": "antifraude",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
           }
         }
       ]
@@ -1010,7 +1063,7 @@
     },
     {
       "clientId": "lab-analista",
-      "description": "Smoke da fase 3: login pelo formulário do Keycloak (código + TOTP), como o BFF da análise",
+      "description": "Smoke das fases 3 e 4: login pelo formulário do Keycloak (código + TOTP), como os BFFs da análise e do conhecimento",
       "enabled": true,
       "publicClient": false,
       "secret": "${KC_SECRET_LAB_ANALISTA}",
@@ -1019,10 +1072,14 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["http://smoke.localhost/callback"],
+      "redirectUris": [
+        "http://smoke.localhost/callback"
+      ],
       "webOrigins": [],
       "protocol": "openid-connect",
-      "attributes": {"pkce.code.challenge.method": "S256"},
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
       "protocolMappers": [
         {
           "name": "actor_type",
@@ -1122,6 +1179,17 @@
             "jsonType.label": "long",
             "access.token.claim": "true",
             "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-rag",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-rag",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
             "introspection.token.claim": "true"
           }
         }
@@ -1673,6 +1741,250 @@
       "realmRoles": [
         "default-roles-securebank",
         "gestor_risco"
+      ]
+    },
+    {
+      "username": "lia.curadora",
+      "enabled": true,
+      "email": "lia.curadora@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lia",
+      "lastName": "Curadora",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_TEST_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [
+        "CONFIGURE_TOTP"
+      ],
+      "realmRoles": [
+        "default-roles-securebank",
+        "curador"
+      ]
+    },
+    {
+      "username": "otto.curador",
+      "enabled": true,
+      "email": "otto.curador@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Otto",
+      "lastName": "Curador PLD",
+      "attributes": {
+        "tenant": [
+          "pld"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_TEST_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [
+        "CONFIGURE_TOTP"
+      ],
+      "realmRoles": [
+        "default-roles-securebank",
+        "curador"
+      ]
+    },
+    {
+      "username": "lab.contribuidor",
+      "enabled": true,
+      "email": "lab.contribuidor@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Contribuidor",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "contribuidor"
+      ]
+    },
+    {
+      "username": "lab.curador1",
+      "enabled": true,
+      "email": "lab.curador1@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Curador 1",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "curador"
+      ]
+    },
+    {
+      "username": "lab.curador2",
+      "enabled": true,
+      "email": "lab.curador2@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Curador 2",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "curador"
+      ]
+    },
+    {
+      "username": "lab.curador.pld",
+      "enabled": true,
+      "email": "lab.curador.pld@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Curador PLD",
+      "attributes": {
+        "tenant": [
+          "pld"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "curador"
+      ]
+    },
+    {
+      "username": "lab.contribuidor.pld",
+      "enabled": true,
+      "email": "lab.contribuidor.pld@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Contribuidor PLD",
+      "attributes": {
+        "tenant": [
+          "pld"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "contribuidor"
       ]
     }
   ],

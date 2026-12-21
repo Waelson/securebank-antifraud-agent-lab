@@ -49,6 +49,14 @@ topics:
     partitions: 1
     schema: policy.config_changed.schema.json
     note: bundle-server, via outbox; data.config proposto, aprovado ou rejeitado (quatro olhos)
+  - name: rag.document_changed
+    partitions: 3
+    schema: rag.document_changed.schema.json
+    note: rag-api, via outbox; ciclo de vida das versões de documento (upload, varredura, curador, publicação, vigência)
+  - name: rag.search_performed
+    partitions: 3
+    schema: rag.search_performed.schema.json
+    note: rag-api, via outbox; cada busca (agente ou humano), com os chunks devolvidos e o case_id
   - name: agent.action
     partitions: 6
     schema: null

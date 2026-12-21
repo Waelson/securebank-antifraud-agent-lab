@@ -226,8 +226,7 @@ def create_app(models: Models, verify: Any | None = None) -> FastAPI:
     return app
 
 
-def main() -> None:  # pragma: no cover - entrypoint do container
-    import uvicorn
+def build() -> FastAPI:  # pragma: no cover - montagem do app no container (um por worker)
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from securebank_common.otel import setup
 
@@ -247,10 +246,23 @@ def main() -> None:  # pragma: no cover - entrypoint do container
     # Sem os spans internos de receive/send do ASGI: são 2 por requisição e só pesam no
     # coletor (a 120 TPS ele chegou a recusar dados por memória).
     FastAPIInstrumentor.instrument_app(app, excluded_urls="healthz,readyz", exclude_spans=["receive", "send"])
-    uvicorn.run(
-        app,
-        host="0.0.0.0",  # noqa: S104 (dentro do container; a porta não é publicada no host)
-        port=int(os.environ.get("PORT", "8080")),
-        log_level="warning",
-        access_log=False,
-    )
+    return app
+
+
+def main() -> None:  # pragma: no cover - entrypoint do container
+    import uvicorn
+
+    # O /score é CPU puro em Python: um processo só atende ~100 req/s e, com a CPU
+    # disputada (CI, notebook), fila e estoura o timeout de 100 ms do antifraude a 120 TPS.
+    # INFERENCE_WORKERS processos (cada um com o modelo carregado, ~100 MB) dividem a carga.
+    workers = int(os.environ.get("INFERENCE_WORKERS", "1"))
+    opts: dict[str, Any] = {
+        "host": "0.0.0.0",  # noqa: S104 (dentro do container; a porta não é publicada no host)
+        "port": int(os.environ.get("PORT", "8080")),
+        "log_level": "warning",
+        "access_log": False,
+    }
+    if workers > 1:
+        uvicorn.run("securebank_ml.inference:build", factory=True, workers=workers, **opts)
+    else:
+        uvicorn.run(build(), **opts)

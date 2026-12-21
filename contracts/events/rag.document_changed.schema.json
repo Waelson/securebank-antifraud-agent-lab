@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/rag.document_changed.schema.json",
+  "title": "RagDocumentChanged",
+  "description": "Mudança de estado de uma versão de documento da plataforma de conhecimento: recebido, rejeitado na varredura, aguardando curador, alerta resolvido, aprovado (1º ou final), rejeitado, publicado, substituído, rollback ou vigência encerrada. Não carrega conteúdo, só hashes.",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "rag.document_changed"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tenant",
+            "document_id",
+            "version_id",
+            "version_no",
+            "collection",
+            "classification",
+            "title",
+            "change",
+            "sha256",
+            "status",
+            "valid_from",
+            "valid_until"
+          ],
+          "properties": {
+            "tenant": {
+              "type": "string"
+            },
+            "document_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "version_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "version_no": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "collection": {
+              "enum": [
+                "politicas",
+                "tipologias",
+                "normas-bacen",
+                "resumos-tipologia"
+              ]
+            },
+            "classification": {
+              "enum": [
+                "publico",
+                "interno",
+                "confidencial",
+                "restrito"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "change": {
+              "enum": [
+                "received",
+                "rejected_auto",
+                "pending_review",
+                "alert_resolved",
+                "first_approval",
+                "approved",
+                "rejected",
+                "published",
+                "superseded",
+                "rolled_back",
+                "retired"
+              ]
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "status": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "alerts": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "approvers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "approval_digest": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "chunk_count": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "chunks_digest": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "embedding_model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "valid_from": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "valid_until": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "previous_version_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

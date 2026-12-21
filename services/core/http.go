@@ -342,6 +342,13 @@ func (a *API) summary(ctx context.Context, run string) (map[string]any, error) {
 		FROM outbox WHERE payload->>'simulation_run_id' = $1`, run).Scan(&events, &published, &requested); err != nil {
 		return nil, err
 	}
+	// Liquidação no SPI é assíncrona (worker em lotes): o smoke espera esta fila esvaziar
+	// antes de medir latência, senão mede a disputa de CPU com o backlog.
+	var settlementPending int64
+	if err := a.S.DB.QueryRow(ctx, `SELECT count(*) FROM transfers WHERE simulation_run_id = $1
+		AND settlement_status = 'PENDING'`, run).Scan(&settlementPending); err != nil {
+		return nil, err
+	}
 	var debits, credits int64
 	if err := a.S.DB.QueryRow(ctx, `SELECT coalesce(sum(e.amount_cents) FILTER (WHERE e.direction='debit'),0),
 		coalesce(sum(e.amount_cents) FILTER (WHERE e.direction='credit'),0)
@@ -352,6 +359,6 @@ func (a *API) summary(ctx context.Context, run string) (map[string]any, error) {
 		"simulation_run_id": run, "transfers": total, "by_status": byStatus, "by_decision": byDecision,
 		"requested_events": requested, "decided_events": events, "decided_events_published": published,
 		"pending_step_up": byStatus[StatusPendingStepUp], "ledger_balanced": debits == credits,
-		"debits_cents": debits, "credits_cents": credits,
+		"debits_cents": debits, "credits_cents": credits, "settlement_pending": settlementPending,
 	}, nil
 }

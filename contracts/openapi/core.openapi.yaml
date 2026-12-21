@@ -286,4 +286,5 @@ components:
         decided_events: { type: integer, description: pix.transfer.decided gravados na outbox }
         decided_events_published: { type: integer }
         pending_step_up: { type: integer }
+        settlement_pending: { type: integer, description: Transferências da execução ainda não liquidadas no SPI }
         ledger_balanced: { type: boolean, description: Soma dos débitos = soma dos créditos }

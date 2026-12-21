@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -74,6 +75,20 @@ func totp(secret string, t time.Time) string {
 // BFF (o password grant não registra auth_time). O Keycloak não aceita o mesmo código duas
 // vezes para o mesmo usuário: se já foi usado nesta janela, espera a próxima.
 func (u *labUsers) login(ctx context.Context, user string) (string, error) {
+	tok, err := u.loginOnce(ctx, user)
+	if errors.Is(err, errNoCode) {
+		// O Keycloak recusa o mesmo código TOTP duas vezes. Outro processo do smoke (por
+		// exemplo o rag-seed logo antes do check-fase4) pode ter usado o código desta
+		// janela de 30 s: tenta de novo na próxima.
+		u.lastStep[user] = time.Now().Unix() / 30
+		return u.loginOnce(ctx, user)
+	}
+	return tok, err
+}
+
+var errNoCode = errors.New("login sem código de autorização")
+
+func (u *labUsers) loginOnce(ctx context.Context, user string) (string, error) {
 	jar, _ := cookiejar.New(nil)
 	const redirect = "http://smoke.localhost/callback"
 	bc := &http.Client{Timeout: 15 * time.Second, Jar: jar, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
@@ -110,7 +125,7 @@ func (u *labUsers) login(ctx context.Context, user string) (string, error) {
 	cb, _ := url.Parse(loc)
 	code := cb.Query().Get("code")
 	if code == "" {
-		return "", fmt.Errorf("login sem código de autorização (%s)", loc)
+		return "", fmt.Errorf("%w (%s)", errNoCode, loc)
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "client_id": {u.clientID}, "client_secret": {u.secret},
 		"code": {code}, "redirect_uri": {redirect}, "code_verifier": {verifier}}
@@ -279,7 +294,9 @@ func fase3(ctx context.Context, token string, n int) {
 
 	var target *smokeCase
 	var opened int
-	deadline := time.Now().Add(90 * time.Second)
+	// Até 4 min: depois de um check-fase2 grande o core ainda está liquidando a fila no SPI.
+	deadline := time.Now().Add(4 * time.Minute)
+	lastRun := time.Now()
 	for time.Now().Before(deadline) && target == nil {
 		_, raw, _ := send(ctx, http.MethodGet, casesURL+"/cases?view=unassigned&limit=200", n1, nil, nil)
 		var list struct {
@@ -294,12 +311,23 @@ func fase3(ctx context.Context, token string, n int) {
 				continue
 			}
 			opened++
-			// MED só faz sentido em transferência liquidada, e dentro do limite do N2.
-			if target == nil && it.FinalStatus == "COMPLETED" && it.AmountCents <= limitFor(pol, it.Segment) {
+			// MED só faz sentido em transferência liquidada, e dentro do limite do N2. A
+			// liquidação no SPI é assíncrona (o core liquida em lotes): com fila (CI, depois
+			// do check-fase2) um caso COMPLETED ainda pode estar PENDING, e a política nega.
+			if target == nil && it.FinalStatus == "COMPLETED" && it.AmountCents <= limitFor(pol, it.Segment) &&
+				settled(ctx, token, it.TransferID) {
 				target = it
 			}
 		}
 		if target == nil {
+			// Poucos casos por execução (uns 5): às vezes nenhum é COMPLETED dentro do
+			// limite do N2. Sem candidato liquidado em 1 min, gera mais tráfego.
+			if time.Since(lastRun) > time.Minute {
+				extra := startRun(ctx, token, map[string]any{"mode": "continuous", "tps": 100, "total_transfers": 200,
+					"seed": time.Now().Unix() % 1000, "fraud_ratio": 0.3, "step_up_mode": "auto"})
+				fmt.Printf("   nenhum caso liquidado dentro do limite ainda (%d abertos): mais uma execução %s\n", opened, extra)
+				lastRun = time.Now()
+			}
 			time.Sleep(3 * time.Second)
 		}
 	}
@@ -451,4 +479,17 @@ func fourEyes(ctx context.Context, reader, g1, g2, caseID string, pol policyView
 	st, rev = approve(g1, id)
 	ok := st == http.StatusOK && waitRevision(rev) >= 0
 	step(ok, "data.config restaurado (revisão %s)", rev)
+}
+
+// settled diz se o core já liquidou a transferência no SPI (SETTLED com e2e_id).
+func settled(ctx context.Context, token, transferID string) bool {
+	st, raw, _ := send(ctx, http.MethodGet, coreURL+"/pix/transfers/"+transferID, token, nil, nil)
+	var t struct {
+		SettlementStatus *string `json:"settlement_status"`
+		E2EID            *string `json:"e2e_id"`
+	}
+	if st != http.StatusOK || json.Unmarshal(raw, &t) != nil {
+		return false
+	}
+	return t.SettlementStatus != nil && *t.SettlementStatus == "SETTLED" && t.E2EID != nil
 }

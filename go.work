@@ -10,6 +10,7 @@ use (
 	./services/med
 	./services/pkg
 	./services/policy
+	./services/rag
 	./services/simulator
 	./services/spi
 	./services/tools

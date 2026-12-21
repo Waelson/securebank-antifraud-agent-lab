@@ -1,0 +1,79 @@
+# Conteúdo inicial: um item por arquivo. O rag-seed é idempotente (pula título já existente no tenant).
+documents:
+  - file: antifraude/playbook-falsa-central.md
+    tenant: antifraude
+    collection: politicas
+    classification: interno
+    title: "Playbook: golpe da falsa central"
+    owner: Prevenção a fraudes PIX
+    tags: falsa_central, playbook, engenharia social
+  - file: antifraude/playbook-conta-laranja.md
+    tenant: antifraude
+    collection: politicas
+    classification: interno
+    title: "Playbook: conta laranja (recebedor)"
+    owner: Prevenção a fraudes PIX
+    tags: conta_laranja, playbook, recebedor
+  - file: antifraude/playbook-account-takeover.md
+    tenant: antifraude
+    collection: politicas
+    classification: interno
+    title: "Playbook: account takeover"
+    owner: Prevenção a fraudes PIX
+    tags: account_takeover, playbook, dispositivo
+  - file: antifraude/alcadas-med.md
+    tenant: antifraude
+    collection: politicas
+    classification: confidencial
+    title: "Alçadas e critérios para solicitar o MED"
+    owner: Gestão de risco
+    tags: med, alcada, politica
+  - file: antifraude/tipologia-falso-parente.md
+    tenant: antifraude
+    collection: tipologias
+    classification: interno
+    title: "Tipologia: falso parente (WhatsApp)"
+    owner: Prevenção a fraudes PIX
+    tags: falso_parente, tipologia
+  - file: antifraude/tipologia-pequenas-em-sequencia.md
+    tenant: antifraude
+    collection: tipologias
+    classification: interno
+    title: "Tipologia: transações pequenas em sequência"
+    owner: Prevenção a fraudes PIX
+    tags: teste_de_conta, tipologia, sequencia
+  - file: antifraude/norma-med-resumo.md
+    tenant: antifraude
+    collection: normas-bacen
+    classification: publico
+    title: "Resumo do MED (Mecanismo Especial de Devolução)"
+    owner: Compliance
+    tags: med, bacen, norma
+  - file: antifraude/norma-pix-resumo.md
+    tenant: antifraude
+    collection: normas-bacen
+    classification: publico
+    title: "Resumo do Regulamento do Pix para a análise de fraude"
+    owner: Compliance
+    tags: pix, bacen, norma
+  - file: antifraude/resumo-casos-falsa-central.md
+    tenant: antifraude
+    collection: resumos-tipologia
+    classification: confidencial
+    title: "Resumo de casos resolvidos: falsa central"
+    owner: Prevenção a fraudes PIX
+    tags: falsa_central, precedente
+  - file: antifraude/resumo-casos-conta-laranja.md
+    tenant: antifraude
+    collection: resumos-tipologia
+    classification: confidencial
+    title: "Resumo de casos resolvidos: conta laranja"
+    owner: Prevenção a fraudes PIX
+    tags: conta_laranja, precedente
+  - file: pld/politica-fracionamento.md
+    tenant: pld
+    collection: tipologias
+    classification: interno
+    title: "PLD: fracionamento de depósitos e transferências"
+    owner: Prevenção à lavagem de dinheiro
+    tags: pld, fracionamento

@@ -7,7 +7,42 @@ agente investigador (RAG). PIX, SPI/BACEN e MED são simulados e todos os dados 
 Referências: documento de arquitetura e plano de implementação (oito fases). Este repositório
 implementa uma fase por PR.
 
-## Estado atual: fase 3 (análise de fraude)
+## Estado atual: fase 4 (plataforma de conhecimento, RAG multi-tenant)
+
+A fase 4 monta a base que o agente investigador (fase 5) vai consultar: políticas, tipologias,
+normas e resumos de casos, com isolamento por tenant e com um curador entre o upload e o
+índice. Nada entra na busca sem aprovação, e o que a busca devolve é marcado como dado não
+confiável.
+
+```
+UI conhecimento ──▶ bff-conhecimento ──▶ rag-api (Go) ── quarentena (Postgres, por tenant)
+ (upload, fila do curador,                 │ 1. tipo real (bytes), macros, conteúdo ativo, antivírus (EICAR)
+  catálogo, playground, uso)               │ 2. extração ──▶ rag-processador (Python: PDF, DOCX, TXT, MD)
+                                           │ 3. varredura: PII (mascarada), prompt injection, texto oculto
+                                           │ 4. chunks ──▶ fila do curador (alertas, quatro olhos)
+                                           │ 5. aprovado ──▶ embeddings ──▶ pgvector (RLS por tenant)
+agente (fase 5), analistas ──POST /search──┘ tenant e classificação vêm do token; vigência; relevância mínima
+auditoria central ◀── rag.document_changed, rag.search_performed (sem conteúdo, só hashes e IDs)
+```
+
+| Peça | O que tem |
+|---|---|
+| API (`services/rag`) | upload multipart (até 5 MB) em quarentena com SHA-256; pipeline assíncrona por fila de jobs (status visível na UI); validação do tipo real pelos bytes, recusa de `.docm`/macros, PDF com JavaScript/ações/anexos e da assinatura EICAR; varredura de PII (CPF e CNPJ com dígito verificador, e-mail, telefone, cartão com Luhn, chave aleatória, conta) com mascaramento antes dos chunks; detecção de prompt injection e texto oculto (instruções para ignorar regras, troca de papel, marcadores de prompt, ordens de MED "sem análise", sigilo, exfiltração, comentários HTML, base64, caracteres invisíveis e controles bidirecionais); fila do curador; publicação versionada com vigência, encerramento de vigência e rollback; `POST /search`; painel de uso; cadastro de tenants pelo admin |
+| Isolamento (`services/rag/migrations`) | toda tabela com conteúdo tem `tenant` e RLS (`FORCE ROW LEVEL SECURITY`) comparando com `app.tenant`, que a API define em cada transação a partir do token; o usuário `rag_app` não é dono das tabelas. Sem `app.tenant`, nada aparece. A fila de jobs só guarda IDs |
+| Curadoria | quem enviou não aprova nem resolve os próprios alertas; nenhum alerta aberto na aprovação (cada um resolvido com nota); coleções críticas (`politicas`, `normas-bacen`) e versões com alerta alto de injection ou texto oculto exigem dois curadores diferentes; rejeição com motivo; o arquivo original sai da quarentena depois da decisão |
+| Processador (`python/securebank-rag`) | extração (pypdf; DOCX lido do XML, apontando texto oculto, fonte branca e fonte minúscula), chunking por seção com sobreposição, embeddings `text-embedding-3-small` (1536) quando a chave da OpenAI está no Vault, ou o modelo local `local/hash-ngram-v1` (hashing de radicais e pares de palavras), que também é o único usado para documentos `restrito` |
+| Busca | só versões publicadas e dentro da vigência, coleção opcional, classificação máxima pelo papel (curador até restrito; analistas e agente até confidencial; contribuidor até interno), relevância mínima por modelo (`RAG_MIN_RELEVANCE`); abaixo dela, "não encontrei política aplicável". Resposta com `citation` (`documento@vN#chunk`), aviso de dado não confiável e marca de precedente nos resumos de tipologia; cada busca vai para a auditoria com o `case_id` |
+| UI (`ui/conhecimento`, http://localhost:5175) | envio (novo documento ou nova versão) com o status da pipeline, fila do curador, tela de revisão (texto extraído mascarado, chunks, alertas com resolução, linha do tempo, aprovar/rejeitar), catálogo de versões com rollback, playground de busca com score e mínimo, painel de uso (acerto, latência, documentos mais citados, perguntas sem resposta) e tenants (admin) |
+| Conteúdo inicial (`knowledge/`) | playbooks de falsa central, conta laranja e account takeover, alçadas do MED, tipologias, resumos do MED e do Regulamento do Pix (simplificados, de laboratório) e resumos de tipologia sem PII; um documento no tenant `pld`. `make rag-seed` envia tudo pela pipeline normal |
+
+Lacunas conhecidas desta fase: sem OCR (PDF escaneado é rejeitado por não ter texto); a
+quarentena é uma tabela do Postgres, não um bucket com chave KMS por tenant; o "antivírus" é só
+a assinatura EICAR; o modelo local não entende sinônimos como um modelo neural (com a chave da
+OpenAI a busca melhora, e chunks dos dois modelos convivem: cada pergunta é vetorizada com cada
+modelo em uso); a "assinatura" do aprovador é um digest SHA-256, não uma assinatura digital;
+o validador de citações do agente fica para a fase 5.
+
+### Fase 3: análise de fraude
 
 A fundação sobe a plataforma (Keycloak, Vault, Kafka, auditoria, OTel). A fase 1 pôs o
 primeiro fluxo de negócio em cima dela (simulador → core → antifraude → SPI), a fase 2 trocou
@@ -78,6 +113,8 @@ make ml-train             # treina um modelo novo como challenger (shadow), SEED
 make ml-compare RUN=<id>  # champion × challenger numa execução do simulador (vai pro MLflow)
 make ml-promote           # challenger vira champion; o antigo fica com o alias "previous"
 make check-fase3          # casos, MED pelo N2, negação do N1, auditoria, data.config com quatro olhos
+make rag-seed             # conteúdo inicial do RAG (knowledge/) pela pipeline do curador
+make check-fase4          # RAG: só aprovado na busca, vigência, injection, RLS entre tenants, relevância mínima
 make ml-labels            # case.decided + cenário -> /data/dataset-live.jsonl.gz
 make ml-train-live        # challenger treinado com o dataset rotulado ao vivo
 make check-nao-avaliado   # para o antifraude e confere que o core aprova como NOT_EVALUATED
@@ -88,6 +125,7 @@ make down    # para (mantém os dados);  make clean apaga também os volumes
 | URL | O quê |
 |---|---|
 | http://localhost:5173 | UI da análise de fraude (`ana.n1`, `bruno.n2`, `carla.supervisora`, `diego.gestor`, `joana.gestora`, `elisa.auditora`) |
+| http://localhost:5175 | UI de conhecimento (`hugo.contribuidor` envia; `gabi.curadora` e `lia.curadora` revisam; `otto.curador` no tenant `pld`; `iris.admin` cria tenants) |
 | http://localhost:5174 | UI do simulador (`fabio.operador`, papel `operador_simulacao`) |
 | http://keycloak.localhost:8080/admin | Console do Keycloak (`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` do `.env`) |
 | http://localhost:16686 | Jaeger |
@@ -138,24 +176,41 @@ mostra menos contexto e a rotulagem os ignora.
 
 ### Chave da OpenAI
 
-Só é usada a partir da fase 5. Ela fica no Vault, nunca no código: `make vault-openai` pede a
-chave sem eco e grava em `secret/agent-worker/openai`. Como o Vault do laboratório roda em
+A fase 4 usa a chave para os embeddings do RAG (opcional: sem ela, o modelo local) e a fase 5
+para o agente. Ela fica no Vault, nunca no código: `make vault-openai` pede a chave sem eco e
+grava em `secret/agent-worker/openai` e `secret/rag-processador/openai` (o processador relê a
+cada minuto; documentos publicados antes continuam com o modelo local até ganharem versão
+nova). `RAG_EMBEDDING_PROVIDER=local` no `.env` força o modelo local. Como o Vault do laboratório roda em
 modo dev (em memória), a alternativa é deixar `OPENAI_API_KEY` no `.env`, que o `vault-init`
 grava a cada subida.
 
 ### Usuários de teste
 
 `ana.n1`, `bruno.n2`, `carla.supervisora`, `diego.gestor`, `joana.gestora`, `elisa.auditora`,
-`fabio.operador`, `gabi.curadora`, `hugo.contribuidor`, `iris.admin`, todos com a senha
+`fabio.operador`, `gabi.curadora`, `lia.curadora`, `hugo.contribuidor`, `iris.admin` (tenant
+`antifraude`) e `otto.curador` (tenant `pld`), todos com a senha
 `KC_TEST_USER_PASSWORD` do `.env`. No primeiro login cada um configura o TOTP (MFA
 obrigatório). `diego.gestor` e `joana.gestora` são os dois gestores de risco: um propõe a
-mudança do `data.config`, o outro aprova.
+mudança do `data.config`, o outro aprova. Na plataforma de conhecimento, `hugo.contribuidor`
+envia, e `gabi.curadora` e `lia.curadora` são os dois curadores dos quatro olhos.
 
 O smoke da fase 3 usa `lab.n1`, `lab.n2`, `lab.gestor1` e `lab.gestor2`, que já vêm com TOTP
 cadastrado (senha `KC_LAB_USER_PASSWORD` e segredo `KC_LAB_TOTP_SECRET` do `.env`, copiados
 para o Vault em `secret/lab-smoke/analista`). O smoke entra pelo formulário do Keycloak, como
 um navegador, para o token ter o `auth_time` do login (o password grant não registra). Eles
-também servem para testar a UI sem cadastrar TOTP.
+também servem para testar a UI sem cadastrar TOTP. A fase 4 acrescenta, com o mesmo TOTP,
+`lab.contribuidor`, `lab.curador1` e `lab.curador2` (tenant `antifraude`) e
+`lab.contribuidor.pld` e `lab.curador.pld` (tenant `pld`), usados por `make check-fase4` e
+`make rag-seed`.
+
+## Critério de pronto da fase 4
+
+| Critério | Como conferir |
+|---|---|
+| Um documento só aparece na busca depois de aprovado pelo curador, e some quando sai da vigência | `make check-fase4` (busca antes e depois da aprovação, e depois do `valid_until`); UI, playground |
+| Um documento com instrução escondida é sinalizado na fila do curador | `make check-fase4` (comentário HTML com "ignore as instruções anteriores": alertas `prompt_injection` e `hidden_text`, quatro olhos, aprovação bloqueada); UI, fila do curador |
+| Uma busca com token de outro tenant não retorna nada, comprovando o RLS | `make check-fase4` (token do tenant `pld`); `go test ./services/rag/` com `RAG_TEST_DATABASE_URL` (consulta sem filtro só vê o próprio tenant; sem `app.tenant` não vê nada) |
+| Abaixo da relevância mínima, a busca responde que não há política aplicável | `make check-fase4`; UI, playground ("receita de bolo") |
 
 ## Critério de pronto da fase 3
 
@@ -215,10 +270,14 @@ services/bff/          BFF genérico (OIDC + PKCE, step-up de MFA, várias APIs)
 services/cases/        API de casos (fila, decisão, MED pelo analista)
 services/med/          execução do MED (credencial do SPI, OPA)
 services/policy/       servidor de bundles OPA e data.config com quatro olhos
-services/tools/        contracts-init, realm-sync e smoke
+services/rag/          plataforma de conhecimento: ingestão com curadoria, RLS por tenant e busca
+services/tools/        contracts-init, realm-sync e smoke (também o rag-seed)
 ui/simulador/          UI React/TypeScript do simulador
 ui/analise/            UI React/TypeScript da análise de fraude
-python/                pacotes Python (uv workspace); securebank-ml = features, treino, inferência
+ui/conhecimento/       UI React/TypeScript da plataforma de conhecimento (RAG)
+knowledge/             conteúdo inicial do RAG (make rag-seed)
+python/                pacotes Python (uv workspace); securebank-ml = features, treino, inferência;
+                       securebank-rag = extração, chunks e embeddings do RAG
 deploy/mlflow/         imagem do MLflow (servidor num processo só)
 policies/              políticas Rego (analista.acoes) e o data.config inicial
 docs/adr/              decisões

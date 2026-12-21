@@ -16,6 +16,15 @@ jobs:
   go:
     name: Go (lint e testes)
     runs-on: ubuntu-latest
+    services:
+      # TestRLS (services/rag): isolamento por tenant contra um PostgreSQL com pgvector de verdade
+      pgvector:
+        image: pgvector/pgvector:1.0.0-pg18
+        env: { POSTGRES_PASSWORD: ci }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      RAG_TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -25,9 +34,9 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l contracts services | tee /dev/stderr)"
       - name: go vet
-        run: go vet ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/...
+        run: go vet ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/... ./services/rag/...
       - name: go test
-        run: go test -race ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/...
+        run: go test -race ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... ./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... ./services/cases/... ./services/med/... ./services/policy/... ./services/rag/...
 
   python:
     name: Python (lint e testes)
@@ -93,6 +102,10 @@ jobs:
         run: make check-fase2 N=2000
       - name: critério da fase 3 (casos, MED pelo N2, negação do N1, auditoria, quatro olhos)
         run: make check-fase3
+      - name: conteúdo inicial do RAG pela pipeline do curador
+        run: make rag-seed
+      - name: critério da fase 4 (só aprovado na busca, vigência, injection, RLS, relevância mínima)
+        run: make check-fase4
       - name: antifraude fora do ar -> NOT_EVALUATED aprovado
         run: make check-nao-avaliado
       - name: consumo de memória
