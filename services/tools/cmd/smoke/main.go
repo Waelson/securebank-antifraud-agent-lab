@@ -64,7 +64,7 @@ func step(ok bool, msg string, args ...any) {
 func main() {
 	mode, n := parseArgs()
 	timeout := 3*time.Minute + time.Duration(n/40)*time.Second
-	if mode == "fase4" || mode == "rag-seed" {
+	if mode == "fase3" || mode == "fase4" || mode == "rag-seed" {
 		timeout = 8 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
