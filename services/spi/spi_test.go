@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestSettleIsIdempotentAndReturns(t *testing.T) {
@@ -33,5 +34,24 @@ func TestReturnRateAndBound(t *testing.T) {
 	}
 	if len(l.byTransfer) != 3 {
 		t.Fatalf("limite de memória: %d", len(l.byTransfer))
+	}
+}
+
+func TestRequestMED(t *testing.T) {
+	l := NewLedger(0, 1, 10)
+	s := l.Settle("t1", 1000, "123")
+	if _, err := l.Return(s.E2EID, 300, "operacional"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := l.RequestMED(s.E2EID, "caso-1", time.Now())
+	if err != nil || m.ReturnedCents != 700 || m.Protocol == "" {
+		t.Fatalf("MED: %+v %v", m, err)
+	}
+	again, _ := l.RequestMED(s.E2EID, "caso-1", time.Now())
+	if again.Protocol != m.Protocol {
+		t.Fatal("o segundo pedido deveria ter o mesmo protocolo")
+	}
+	if _, err := l.RequestMED("E-inexistente", "x", time.Now()); err != ErrNotFound {
+		t.Fatalf("esperava ErrNotFound: %v", err)
 	}
 }

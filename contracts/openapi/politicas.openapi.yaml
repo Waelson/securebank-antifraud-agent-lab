@@ -1,0 +1,126 @@
+openapi: 3.1.0
+info:
+  title: Serviço de políticas (bundles OPA)
+  version: 1.0.0
+  description: |
+    Servidor de bundles OPA: o Rego vem do Git (pasta policies/) e o data.config do Postgres.
+    Alteração de data.config exige quatro olhos: um gestor de risco propõe e outro aprova.
+    Os serviços (casos, execução do MED) baixam o bundle assinado (HS256) a cada poucos
+    segundos com If-None-Match; a nova revisão vale sem reiniciar. Token com aud=api-politicas.
+servers:
+  - url: http://politicas:8080
+security:
+  - bearer: []
+paths:
+  /bundles/{file}:
+    get:
+      operationId: getBundle
+      summary: Bundle OPA assinado (só clients de serviço autorizados)
+      parameters:
+        - { name: file, in: path, required: true, schema: { type: string, examples: [analista.tar.gz] } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: Bundle (tar.gz com .manifest, .signatures.json, Rego e data.json); ETag = revisão
+          content:
+            application/gzip:
+              schema: { type: string, contentMediaType: application/gzip }
+        "304": { description: Revisão não mudou }
+        "403": { description: Client sem acesso }
+  /policy/{bundle}:
+    get:
+      operationId: getPolicy
+      parameters: [{ $ref: "#/components/parameters/Bundle" }]
+      responses:
+        "200":
+          description: Revisão ativa, data.config ativo, histórico e fontes Rego
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle: { type: string }
+                  package: { type: string }
+                  revision: { type: string }
+                  active: { $ref: "#/components/schemas/ConfigVersion" }
+                  versions: { type: array, items: { $ref: "#/components/schemas/ConfigVersion" } }
+                  rego: { type: object, additionalProperties: { type: string } }
+  /policy/{bundle}/proposals:
+    post:
+      operationId: proposeConfig
+      summary: Propor um novo data.config (gestor de risco)
+      parameters: [{ $ref: "#/components/parameters/Bundle" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config, justification]
+              properties:
+                config: { type: object, additionalProperties: true }
+                justification: { type: string, minLength: 10 }
+      responses:
+        "201":
+          description: Proposta registrada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigVersion" }
+        "422": { description: data.config inválido para a política }
+  /policy/proposals/{id}/approve:
+    post:
+      operationId: approveConfig
+      summary: Aprovar (outro gestor de risco; quem propôs não pode aprovar)
+      parameters: [{ $ref: "#/components/parameters/ProposalID" }]
+      requestBody: { $ref: "#/components/requestBodies/Note" }
+      responses:
+        "200": { $ref: "#/components/responses/Decided" }
+        "403": { description: Quatro olhos violado ou papel insuficiente }
+        "409": { description: Proposta já decidida ou baseada numa versão que não é mais a ativa }
+  /policy/proposals/{id}/reject:
+    post:
+      operationId: rejectConfig
+      parameters: [{ $ref: "#/components/parameters/ProposalID" }]
+      requestBody: { $ref: "#/components/requestBodies/Note" }
+      responses:
+        "200": { $ref: "#/components/responses/Decided" }
+        "409": { description: Proposta já decidida }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Bundle: { name: bundle, in: path, required: true, schema: { type: string, enum: [analista] } }
+    ProposalID: { name: id, in: path, required: true, schema: { type: integer } }
+  requestBodies:
+    Note:
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              note: { type: string }
+  responses:
+    Decided:
+      description: Proposta decidida
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              version: { $ref: "#/components/schemas/ConfigVersion" }
+              revision: { type: string, description: Revisão do bundle que passa a valer (vazia se rejeitada) }
+  schemas:
+    ConfigVersion:
+      type: object
+      properties:
+        config_id: { type: integer }
+        bundle: { type: string }
+        config: { type: object, additionalProperties: true }
+        status: { type: string, enum: [proposed, active, superseded, rejected] }
+        base_config_id: { type: [integer, "null"] }
+        proposed_by: { type: string }
+        justification: { type: string }
+        approved_by: { type: [string, "null"] }
+        decision_note: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: [string, "null"], format: date-time }

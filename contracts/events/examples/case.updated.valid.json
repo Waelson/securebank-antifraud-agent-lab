@@ -1,0 +1,38 @@
+{
+  "event_id": "3c1f2a4b-5d6e-4f70-8a9b-0c1d2e3f4a5b",
+  "event_type": "case.updated",
+  "schema_version": "1.0",
+  "occurred_at": "2026-12-21T10:02:00.000Z",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "simulation_run_id": null,
+  "producer": "casos",
+  "actor": {
+    "type": "human",
+    "id": "ana.n1"
+  },
+  "data": {
+    "case_id": "7d0c6f6e-3a7b-4c5e-9f39-1f2a0c6e7b11",
+    "transfer_id": "8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+    "action": "action_denied",
+    "requested_action": "request_med",
+    "status": "assigned",
+    "assignee": "ana.n1",
+    "justification": "cliente ligou dizendo que foi golpe",
+    "actor": {
+      "id": "ana.n1",
+      "roles": [
+        "analista_n1"
+      ],
+      "mfa_age_s": 120
+    },
+    "policy": {
+      "package": "analista.acoes",
+      "revision": "analista-c3-1a2b3c4d",
+      "allow": false,
+      "deny": [
+        "papel analista_n1 não pode pedir MED"
+      ]
+    },
+    "policy_version": "analista-c3-1a2b3c4d"
+  }
+}

@@ -16,3 +16,6 @@ services/*/bff
 ui/*/dist/
 /audit
 /simulator
+services/*/cases
+services/*/med
+services/*/policy

@@ -1,0 +1,50 @@
+{
+  "event_id": "3c1f2a4b-5d6e-4f70-8a9b-0c1d2e3f4a5b",
+  "event_type": "med.requested",
+  "schema_version": "1.0",
+  "occurred_at": "2026-12-21T10:02:00.000Z",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "simulation_run_id": null,
+  "producer": "execucao-med",
+  "actor": {
+    "type": "human",
+    "id": "bruno.n2"
+  },
+  "data": {
+    "med_request_id": "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b",
+    "case_id": "7d0c6f6e-3a7b-4c5e-9f39-1f2a0c6e7b11",
+    "transfer_id": "8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+    "e2e_id": "E9999999920261221100211aa22bb33cc4",
+    "amount_cents": 185000,
+    "segment": "varejo",
+    "proposer": "analyst",
+    "status": "maybe",
+    "protocol": "MED-20261221-000001",
+    "error": null,
+    "policy": {
+      "package": "analista.acoes",
+      "revision": "analista-c3-1a2b3c4d",
+      "allow": true,
+      "deny": []
+    },
+    "policy_version": "analista-c3-1a2b3c4d",
+    "evaluated_by": "execucao-med",
+    "input": {
+      "action": "request_med",
+      "case": {
+        "amount_cents": 185000,
+        "segment": "varejo",
+        "settled": true
+      }
+    },
+    "justification": "recebedor ligado a 3 vítimas no mesmo dia",
+    "typology": "falso_parente",
+    "requested_by": {
+      "id": "bruno.n2",
+      "roles": [
+        "analista_n2"
+      ],
+      "mfa_age_s": 42
+    }
+  }
+}

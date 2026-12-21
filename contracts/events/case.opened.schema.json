@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/case.opened.schema.json",
+  "title": "CaseOpened",
+  "description": "A API de casos abriu um caso para uma transferência marcada (APPROVED_FLAGGED), com step-up ou bloqueada. Um caso por transferência; gravado na outbox junto com o caso.",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "case.opened"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "case_id",
+            "case_number",
+            "transfer_id",
+            "customer_id",
+            "segment",
+            "decision",
+            "final_status",
+            "amount_cents",
+            "priority",
+            "sla_due_at"
+          ],
+          "properties": {
+            "case_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "case_number": {
+              "type": "string",
+              "pattern": "^FR-[0-9]{6,}$"
+            },
+            "transfer_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "customer_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "segment": {
+              "type": "string",
+              "enum": [
+                "varejo",
+                "alta_renda",
+                "pj"
+              ]
+            },
+            "decision": {
+              "type": "string",
+              "enum": [
+                "APPROVED_FLAGGED",
+                "STEP_UP",
+                "BLOCKED"
+              ]
+            },
+            "final_status": {
+              "type": "string",
+              "enum": [
+                "COMPLETED",
+                "REJECTED"
+              ]
+            },
+            "score": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "model_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "policy_version": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Versão das faixas de score que decidiram a transação."
+            },
+            "reasons": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "required": [
+                  "feature",
+                  "contribution"
+                ],
+                "properties": {
+                  "feature": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "string",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "contribution": {
+                    "type": "number"
+                  }
+                }
+              }
+            },
+            "rules_hit": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "amount_cents": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "priority": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Risco × valor: score × valor em reais."
+            },
+            "sla_due_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

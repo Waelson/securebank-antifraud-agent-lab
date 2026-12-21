@@ -197,6 +197,19 @@
       "protocol": "openid-connect"
     },
     {
+      "clientId": "api-politicas",
+      "name": "api-politicas",
+      "description": "Só define o aud exigido pela API; não faz login.",
+      "enabled": true,
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "protocol": "openid-connect"
+    },
+    {
       "clientId": "bff-analise",
       "enabled": true,
       "publicClient": false,
@@ -292,6 +305,30 @@
             "included.client.audience": "api-auditoria",
             "access.token.claim": "true",
             "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-politicas",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-politicas",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
             "introspection.token.claim": "true"
           }
         }
@@ -609,6 +646,46 @@
       ]
     },
     {
+      "clientId": "casos",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KC_SECRET_CASOS}",
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect",
+      "attributes": {},
+      "protocolMappers": [
+        {
+          "name": "actor_type",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "actor_type",
+            "claim.value": "service",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "aud-api-politicas",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-politicas",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
       "clientId": "servico-med",
       "enabled": true,
       "publicClient": false,
@@ -652,6 +729,28 @@
           "protocolMapper": "oidc-audience-mapper",
           "config": {
             "included.client.audience": "api-core",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-spi",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-spi",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-politicas",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-politicas",
             "access.token.claim": "true",
             "id.token.claim": "false",
             "introspection.token.claim": "true"
@@ -908,6 +1007,125 @@
         }
       ],
       "description": "Só laboratório: usado pelo teste de fumaça (make smoke)."
+    },
+    {
+      "clientId": "lab-analista",
+      "description": "Smoke da fase 3: login pelo formulário do Keycloak (código + TOTP), como o BFF da análise",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KC_SECRET_LAB_ANALISTA}",
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["http://smoke.localhost/callback"],
+      "webOrigins": [],
+      "protocol": "openid-connect",
+      "attributes": {"pkce.code.challenge.method": "S256"},
+      "protocolMappers": [
+        {
+          "name": "actor_type",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "actor_type",
+            "claim.value": "human",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "tenant",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "tenant",
+            "claim.name": "tenant",
+            "jsonType.label": "String",
+            "multivalued": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "segmentos_permitidos",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "segmentos_permitidos",
+            "claim.name": "segmentos_permitidos",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-casos",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-casos",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-med",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-med",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-auditoria",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-auditoria",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-politicas",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-politicas",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "users": [
@@ -931,6 +1149,14 @@
       "username": "service-account-simulador",
       "enabled": true,
       "serviceAccountClientId": "simulador",
+      "realmRoles": [
+        "default-roles-securebank"
+      ]
+    },
+    {
+      "username": "service-account-casos",
+      "enabled": true,
+      "serviceAccountClientId": "casos",
       "realmRoles": [
         "default-roles-securebank"
       ]
@@ -1114,6 +1340,38 @@
       ]
     },
     {
+      "username": "joana.gestora",
+      "enabled": true,
+      "email": "joana.gestora@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Joana",
+      "lastName": "Gestora",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_TEST_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "requiredActions": [
+        "CONFIGURE_TOTP"
+      ],
+      "realmRoles": [
+        "default-roles-securebank",
+        "gestor_risco"
+      ]
+    },
+    {
       "username": "elisa.auditora",
       "enabled": true,
       "email": "elisa.auditora@securebank.lab",
@@ -1271,6 +1529,150 @@
       "realmRoles": [
         "default-roles-securebank",
         "admin_plataforma"
+      ]
+    },
+    {
+      "username": "lab.n1",
+      "enabled": true,
+      "email": "lab.n1@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "N1",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "analista_n1"
+      ]
+    },
+    {
+      "username": "lab.n2",
+      "enabled": true,
+      "email": "lab.n2@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "N2",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "analista_n2"
+      ]
+    },
+    {
+      "username": "lab.gestor1",
+      "enabled": true,
+      "email": "lab.gestor1@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab Gestor",
+      "lastName": "1",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "gestor_risco"
+      ]
+    },
+    {
+      "username": "lab.gestor2",
+      "enabled": true,
+      "email": "lab.gestor2@securebank.lab",
+      "emailVerified": true,
+      "firstName": "Lab Gestor",
+      "lastName": "2",
+      "attributes": {
+        "tenant": [
+          "antifraude"
+        ],
+        "segmentos_permitidos": [
+          "varejo",
+          "alta_renda",
+          "pj"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_LAB_USER_PASSWORD}",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "laboratório (smoke)",
+          "secretData": "{\"value\":\"${KC_LAB_TOTP_SECRET}\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-securebank",
+        "gestor_risco"
       ]
     }
   ],

@@ -1,8 +1,14 @@
 package opax
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 )
 
 const policy = `package exemplo.acoes
@@ -55,5 +61,77 @@ func TestEval(t *testing.T) {
 	}
 	if d, _ := e.Eval(ctx, map[string]any{"actor_type": "human", "amount_cents": 1}); !d.Allow {
 		t.Fatal("a política anterior deveria continuar valendo")
+	}
+}
+
+func TestBundleRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	var buf bytes.Buffer
+	cfg := map[string]any{"limite": 5000}
+	if err := Build(&buf, "r7", []string{"exemplo", "config"}, map[string]string{"exemplo.rego": policy}, cfg, "segredo"); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	p, err := ReadBundle(bytes.NewReader(raw), "exemplo.acoes", "segredo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(ctx, DenyAll("exemplo.acoes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := e.Eval(ctx, map[string]any{"actor_type": "human", "amount_cents": 1}); d.Allow || len(d.Deny) != 1 || e.Loaded() {
+		t.Fatalf("antes do bundle deveria negar: %+v", d)
+	}
+	if err := e.Load(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := e.Eval(ctx, map[string]any{"actor_type": "human", "amount_cents": 1000}); !d.Allow || d.Revision != "r7" {
+		t.Fatalf("depois do bundle deveria permitir: %+v", d)
+	}
+	// Assinatura com outra chave é recusada.
+	if _, err := ReadBundle(bytes.NewReader(raw), "exemplo.acoes", "outra-chave"); err == nil {
+		t.Fatal("bundle com chave errada deveria ser recusado")
+	}
+}
+
+func TestFollow(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	limite := 5000
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		rev := fmt.Sprintf("r%d", limite)
+		cfg := map[string]any{"limite": limite}
+		mu.Unlock()
+		if r.Header.Get("If-None-Match") == rev {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", rev)
+		_ = Build(w, rev, []string{"exemplo", "config"}, map[string]string{"exemplo.rego": policy}, cfg, "k")
+	}))
+	defer srv.Close()
+	e, _ := New(ctx, DenyAll("exemplo.acoes"))
+	go func() {
+		_ = e.Follow(ctx, BundleSource{URL: srv.URL, HTTP: srv.Client(), Key: "k", Interval: 20 * time.Millisecond})
+	}()
+	waitRev := func(want string) {
+		t.Helper()
+		for i := 0; i < 200 && e.Revision() != want; i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if e.Revision() != want {
+			t.Fatalf("revisão %q, esperada %q", e.Revision(), want)
+		}
+	}
+	waitRev("r5000")
+	mu.Lock()
+	limite = 100
+	mu.Unlock()
+	waitRev("r100")
+	if d, _ := e.Eval(ctx, map[string]any{"actor_type": "human", "amount_cents": 1000}); d.Allow {
+		t.Fatal("o novo limite deveria valer sem reiniciar")
 	}
 }

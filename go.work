@@ -4,9 +4,12 @@ use (
 	./contracts
 	./services/audit
 	./services/bff
+	./services/cases
 	./services/core
 	./services/fraud
+	./services/med
 	./services/pkg
+	./services/policy
 	./services/simulator
 	./services/spi
 	./services/tools

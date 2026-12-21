@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/case.decided.schema.json",
+  "title": "CaseDecided",
+  "description": "O analista decidiu o caso (fraude ou legítimo). Traz o que a auditoria precisa para reconstruir a decisão: transação, score, versão do modelo, quem decidiu e versão da política. É o rótulo que volta para o treino.",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "case.decided"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "case_id",
+            "case_number",
+            "transfer_id",
+            "customer_id",
+            "segment",
+            "outcome",
+            "justification",
+            "decided_by",
+            "amount_cents",
+            "score",
+            "model_version",
+            "fraud_policy_version",
+            "policy_version",
+            "policy",
+            "decided_at"
+          ],
+          "properties": {
+            "case_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "case_number": {
+              "type": "string"
+            },
+            "transfer_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "customer_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "segment": {
+              "type": "string",
+              "enum": [
+                "varejo",
+                "alta_renda",
+                "pj"
+              ]
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "fraud",
+                "legitimate"
+              ]
+            },
+            "typology": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "conta_laranja",
+                "falsa_central",
+                "account_takeover",
+                "falso_parente",
+                "outra",
+                null
+              ]
+            },
+            "justification": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "decided_by": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "roles"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "preferred_username do token"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "mfa_age_s": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Segundos desde o último login com MFA (auth_time do token)."
+                }
+              }
+            },
+            "amount_cents": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "score": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "model_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fraud_policy_version": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Faixas de score que decidiram a transação."
+            },
+            "original_decision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "policy_version": {
+              "type": "string",
+              "description": "Revisão do bundle analista.acoes que permitiu a decisão."
+            },
+            "policy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "package",
+                "revision",
+                "allow",
+                "deny"
+              ],
+              "description": "Resposta do OPA embutido (pacote, revisão do bundle, allow e motivos).",
+              "properties": {
+                "package": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                },
+                "allow": {
+                  "type": "boolean"
+                },
+                "deny": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "med_protocol": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "decided_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

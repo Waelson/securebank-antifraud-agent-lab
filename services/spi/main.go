@@ -1,5 +1,5 @@
-// SPI/BACEN simulado: liquidação e devolução dos PIX Out. Na fase 3 o serviço de
-// execução do MED também chama este serviço.
+// SPI/BACEN simulado: liquidação, devolução e MED dos PIX Out. O serviço de
+// execução do MED (fase 3) pede o MED em POST /spi/med/requests.
 package main
 
 import (
@@ -114,6 +114,42 @@ func serve(ctx context.Context) error {
 			httpx.JSON(w, http.StatusOK, s)
 		}
 	}))
+	// MED (fase 3): só o serviço de execução do MED, com a credencial dele.
+	medClients := config.List("SPI_MED_CLIENTS", []string{"servico-med"})
+	mux.Handle("POST /spi/med/requests", verifier.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _ := auth.FromContext(r.Context())
+		if !slices.Contains(medClients, c.AuthorizedParty) {
+			httpx.Error(w, http.StatusForbidden, "forbidden", "só o serviço de execução do MED pede MED")
+			return
+		}
+		var body struct {
+			E2EID       string `json:"e2e_id"`
+			AmountCents int64  `json:"amount_cents"`
+			CaseID      string `json:"case_id"`
+			Reason      string `json:"reason"`
+		}
+		if !httpx.DecodeJSON(w, r, &body, 2<<10) {
+			return
+		}
+		if body.E2EID == "" || body.Reason != "fraude" {
+			httpx.Error(w, http.StatusBadRequest, "invalid_request", "e2e_id e reason=fraude são obrigatórios")
+			return
+		}
+		time.Sleep(latency)
+		m, err := ledger.RequestMED(body.E2EID, body.CaseID, time.Now())
+		switch {
+		case errors.Is(err, ErrNotFound):
+			httpx.Error(w, http.StatusNotFound, "not_found", "liquidação não encontrada no SPI (o simulador guarda só em memória)")
+		case errors.Is(err, ErrNothingToReturn):
+			httpx.Error(w, http.StatusUnprocessableEntity, "nothing_to_return", err.Error())
+		case err != nil:
+			httpx.Error(w, http.StatusBadRequest, "invalid_request", err.Error())
+		default:
+			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("med.protocol", m.Protocol))
+			settled.Add(r.Context(), 1, metric.WithAttributes(attribute.String("status", "MED")))
+			httpx.JSON(w, http.StatusOK, m)
+		}
+	})))
 	srv := &http.Server{Addr: config.String("HTTP_ADDR", ":8080"), Handler: otelx.HTTPHandler(mux, serviceName),
 		ReadHeaderTimeout: 5 * time.Second}
 	return svcx.Serve(ctx, srv)

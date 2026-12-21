@@ -48,6 +48,11 @@ type Claims struct {
 	// ActorType vem de um mapper do Keycloak: human, agent ou service.
 	ActorType string `json:"actor_type"`
 	Tenant    string `json:"tenant"`
+	// Segments vem do atributo segmentos_permitidos do usuário (ABAC no OPA).
+	Segments []string `json:"segmentos_permitidos"`
+	// AuthTime é o momento do último login com MFA (mapper do Keycloak). O step-up de MFA
+	// renova esse valor; as ações críticas exigem que seja recente.
+	AuthTime int64 `json:"auth_time"`
 	// Act é o ator delegado no token exchange (RFC 8693).
 	Act *struct {
 		Sub string `json:"sub"`
@@ -56,6 +61,24 @@ type Claims struct {
 
 // HasRole diz se o token traz o realm role.
 func (c *Claims) HasRole(role string) bool { return slices.Contains(c.RealmAccess.Roles, role) }
+
+// MFAAge devolve há quantos segundos foi o último login com MFA, ou nil se o token não
+// traz auth_time (tokens de serviço).
+func (c *Claims) MFAAge(now time.Time) *int64 {
+	if c.AuthTime <= 0 {
+		return nil
+	}
+	age := now.Unix() - c.AuthTime
+	return &age
+}
+
+// Username devolve o preferred_username, ou o sub quando não há.
+func (c *Claims) Username() string {
+	if c.PreferredUsername != "" {
+		return c.PreferredUsername
+	}
+	return c.Subject
+}
 
 // HasScope diz se o token traz o escopo OAuth.
 func (c *Claims) HasScope(s string) bool { return slices.Contains(strings.Fields(c.Scope), s) }

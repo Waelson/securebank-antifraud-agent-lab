@@ -1,4 +1,4 @@
-"""securebank-ml: train | serve | featurestore | compare | promote."""
+"""securebank-ml: train | serve | featurestore | compare | promote | labels."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="securebank-ml")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    from . import compare, train
+    from . import compare, labels, train
 
     t = sub.add_parser("train", help="treina, avalia e registra no MLflow")
     train.add_args(t)
@@ -66,6 +66,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("featurestore", help="consumidor Kafka -> Redis")
     c = sub.add_parser("compare", help="champion x challenger numa execução do simulador")
     compare.add_args(c)
+    lb = sub.add_parser("labels", help="rotulagem: case.decided + cenário -> dataset de treino")
+    labels.add_args(lb)
     pr = sub.add_parser("promote", help="challenger vira champion")
     pr.add_argument("--tracking-uri", default=os.environ.get("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
 
@@ -93,6 +95,8 @@ def main(argv: list[str] | None = None) -> None:
         run()
     elif args.cmd == "compare":
         compare.run(args)
+    elif args.cmd == "labels":
+        labels.run(args)
     elif args.cmd == "promote":
         promote(args)
 

@@ -7,12 +7,41 @@ agente investigador (RAG). PIX, SPI/BACEN e MED são simulados e todos os dados 
 Referências: documento de arquitetura e plano de implementação (oito fases). Este repositório
 implementa uma fase por PR.
 
-## Estado atual: fase 2 (motor antifraude com ML)
+## Estado atual: fase 3 (análise de fraude)
 
 A fundação sobe a plataforma (Keycloak, Vault, Kafka, auditoria, OTel). A fase 1 pôs o
-primeiro fluxo de negócio em cima dela (simulador → core → antifraude → SPI). A fase 2 troca
-o antifraude provisório por um modelo XGBoost servido a partir do MLflow, com features em
-Redis e faixas de decisão por segmento.
+primeiro fluxo de negócio em cima dela (simulador → core → antifraude → SPI), a fase 2 trocou
+o antifraude provisório por um modelo XGBoost. A fase 3 abre casos a partir das decisões do
+motor e dá ao analista a fila, a tela do caso e as ações, todas passando pela política
+`analista.acoes` no OPA embutido. O MED, nesta fase, só sai pelo caminho do analista.
+
+```
+pix.transfer.decided ──▶ casos (Go) ──▶ fila priorizada (score × valor), case.opened
+                          │  OPA embutido: analista.acoes  ◀── bundle assinado, a cada 5 s
+                          │                                     politicas (Rego do Git + data.config do Postgres)
+UI análise ──▶ bff-analise ─┤ assumir, escalar, decidir (case.decided → rótulo de treino)
+ (step-up MFA)              └ pedir MED ──▶ execucao-med (Go, OPA de novo) ──▶ SPI simulado (med.requested)
+auditoria central ◀── case.*, med.requested, policy.config_changed (trilha do caso na UI)
+```
+
+| Peça | O que tem |
+|---|---|
+| API de casos (`services/cases`) | projeção de `pix.transfer.requested` (1.1) e `pix.transfer.decided`; abre caso para `APPROVED_FLAGGED`, `STEP_UP` e `BLOCKED` (nunca para `NOT_EVALUATED`); fila por score × valor, SLA, atribuição, escalonamento, decisão com justificativa e tipologia; tela do caso com contexto, SHAP, grafo de relacionamentos (chave de destino e aparelho), casos parecidos e a avaliação prévia de cada ação pela política |
+| Política (`policies/analista_acoes.rego`) | quem pode o quê (N1 assume, aprova e escala; N2 e supervisor confirmam fraude e pedem MED; supervisor reatribui), segmentos permitidos, conflito de interesse, justificativa mínima, MFA recente para MED, limite de valor do N2 por segmento, kill switch do MED. Toda negação devolve os motivos e fica no caso (`case.updated` `action_denied` ou `med.requested` `denied`) e na auditoria |
+| Serviço de políticas (`services/policy`) | servidor de bundles OPA: Rego do Git e `data.config` do Postgres, assinatura HS256, `ETag` = revisão. Mudar o `data.config` exige quatro olhos: um gestor de risco propõe, outro aprova; a revisão nova chega aos serviços em segundos, sem reiniciar (`policy.config_changed`) |
+| Execução do MED (`services/med`) | único serviço com a credencial que o SPI aceita para MED (segredo do client `servico-med` no Vault). Busca os fatos do caso e a liquidação no core, reavalia a política e pede a devolução ao SPI; idempotente por caso; protocolo no caso e na auditoria |
+| BFF e UI (`ui/analise`, http://localhost:5173) | fila com visões (minha, sem responsável, escalados, decididos), tela do caso em três colunas (contexto, evidências, agente — vazia até a fase 5), painel de ações com o motivo de cada botão negado, step-up de MFA (`/auth/step-up`: novo login com TOTP e volta para a mesma tela), trilha de auditoria que reconstrói a decisão, e a tela de política com proposta e aprovação |
+| Rotulagem (`securebank-ml labels`) | `case.decided` vira rótulo: junta `pix.transfer.requested` 1.1 (o corpo do `/fraud/evaluate`) com a decisão do analista (prioridade) ou o rótulo do cenário, e grava `dataset-live.jsonl.gz` no formato do treino, com a concordância analista × cenário |
+
+Lacunas conhecidas desta fase: o MED devolve o valor no SPI simulado mas não credita a conta
+no core; o SPI guarda as liquidações só em memória (depois de reiniciar o `spi`, o MED de uma
+transferência antiga falha com 404); "bloquear conta" fica para depois; o cliente não é
+notificado.
+
+### Fase 2: motor antifraude com ML
+
+A fase 2 troca o antifraude provisório por um modelo XGBoost servido a partir do MLflow, com
+features em Redis e faixas de decisão por segmento.
 
 ```
 core ──POST /fraud/evaluate──▶ antifraude (Go, gateway) ──MGET──▶ Redis (feature store)
@@ -33,9 +62,10 @@ Kafka pix.transfer.requested ──▶ ml-featurestore (Python) ──▶ Redis
 
 ## Como rodar
 
-Pré-requisitos: Docker Desktop com pelo menos 4 GB. Tudo no ar ocupa perto de 2,9 GB: a
-fase 2 soma uns 410 MB (MLflow ~220 MB, inferência ~120 MB, feature store ~70 MB), e o job de
-treino usa uns 400 MB enquanto roda e sai. O Jaeger guarda no máximo 4 mil traces em memória.
+Pré-requisitos: Docker Desktop com pelo menos 4 GB. Tudo no ar ocupa perto de 3 GB: a
+fase 2 soma uns 410 MB (MLflow ~220 MB, inferência ~120 MB, feature store ~70 MB), a fase 3
+uns 60 MB (casos, execução do MED, políticas e BFF da análise), e o job de treino usa uns
+400 MB enquanto roda e sai. O Jaeger guarda no máximo 3 mil traces em memória.
 `make`, e Go 1.27+, `uv` e `pnpm` só para rodar os testes fora dos containers.
 
 ```sh
@@ -47,6 +77,9 @@ make check-fase2 N=2000   # champion no MLflow, decisões do modelo, p99 < 150 m
 make ml-train             # treina um modelo novo como challenger (shadow), SEED=7 por padrão
 make ml-compare RUN=<id>  # champion × challenger numa execução do simulador (vai pro MLflow)
 make ml-promote           # challenger vira champion; o antigo fica com o alias "previous"
+make check-fase3          # casos, MED pelo N2, negação do N1, auditoria, data.config com quatro olhos
+make ml-labels            # case.decided + cenário -> /data/dataset-live.jsonl.gz
+make ml-train-live        # challenger treinado com o dataset rotulado ao vivo
 make check-nao-avaliado   # para o antifraude e confere que o core aprova como NOT_EVALUATED
 make stats   # memória por container
 make down    # para (mantém os dados);  make clean apaga também os volumes
@@ -54,11 +87,12 @@ make down    # para (mantém os dados);  make clean apaga também os volumes
 
 | URL | O quê |
 |---|---|
+| http://localhost:5173 | UI da análise de fraude (`ana.n1`, `bruno.n2`, `carla.supervisora`, `diego.gestor`, `joana.gestora`, `elisa.auditora`) |
 | http://localhost:5174 | UI do simulador (`fabio.operador`, papel `operador_simulacao`) |
 | http://keycloak.localhost:8080/admin | Console do Keycloak (`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD` do `.env`) |
 | http://localhost:16686 | Jaeger |
 | http://localhost:3000 | Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`), painéis "SecureBank: plataforma" e "SecureBank: modelo antifraude" |
-| http://localhost:5000 | MLflow (experimentos, métricas do teste, relatórios e o registry `antifraude-xgb`) |
+| http://127.0.0.1:5000 | MLflow (experimentos, métricas do teste, relatórios e o registry `antifraude-xgb`) |
 | http://localhost:8200 | Vault (token `VAULT_DEV_ROOT_TOKEN`) |
 | http://localhost:8090 | API de auditoria (exige token com o papel `auditor`) |
 | http://localhost:8091 | API do core, para inspeção (exige token com audiência `api-core`) |
@@ -92,6 +126,16 @@ O critério "recall de pelo menos 85% no bloqueio" foi lido como: a fraude é pa
 `BLOCKED`, ou se sai `STEP_UP` e o cliente não confirma (no cenário de falsa central a vítima
 confirma, então step-up não segura). Só `BLOCKED` aparece à parte nos relatórios.
 
+### Atualizando um ambiente da fase 2
+
+`make up` já basta: `make env` acrescenta ao `.env` as chaves novas da fase 3
+(`KC_SECRET_CASOS`, `KC_SECRET_LAB_ANALISTA`, `KC_LAB_USER_PASSWORD`, `KC_LAB_TOTP_SECRET`,
+`BUNDLE_SIGNING_KEY`), o `vault-init` cria os AppRoles e bancos novos, e o `keycloak-sync`
+cria os clients e usuários novos sem mexer nos existentes. A API de casos lê os tópicos desde
+o começo, então transferências de execuções anteriores também viram casos. Eventos
+`pix.transfer.requested` 1.0 (antes desta fase) não têm o destino completo: a tela do caso
+mostra menos contexto e a rotulagem os ignora.
+
 ### Chave da OpenAI
 
 Só é usada a partir da fase 5. Ela fica no Vault, nunca no código: `make vault-openai` pede a
@@ -101,9 +145,26 @@ grava a cada subida.
 
 ### Usuários de teste
 
-`ana.n1`, `bruno.n2`, `carla.supervisora`, `diego.gestor`, `elisa.auditora`, `fabio.operador`,
-`gabi.curadora`, `hugo.contribuidor`, `iris.admin`, todos com a senha `KC_TEST_USER_PASSWORD`
-do `.env`. No primeiro login cada um configura o TOTP (MFA obrigatório).
+`ana.n1`, `bruno.n2`, `carla.supervisora`, `diego.gestor`, `joana.gestora`, `elisa.auditora`,
+`fabio.operador`, `gabi.curadora`, `hugo.contribuidor`, `iris.admin`, todos com a senha
+`KC_TEST_USER_PASSWORD` do `.env`. No primeiro login cada um configura o TOTP (MFA
+obrigatório). `diego.gestor` e `joana.gestora` são os dois gestores de risco: um propõe a
+mudança do `data.config`, o outro aprova.
+
+O smoke da fase 3 usa `lab.n1`, `lab.n2`, `lab.gestor1` e `lab.gestor2`, que já vêm com TOTP
+cadastrado (senha `KC_LAB_USER_PASSWORD` e segredo `KC_LAB_TOTP_SECRET` do `.env`, copiados
+para o Vault em `secret/lab-smoke/analista`). O smoke entra pelo formulário do Keycloak, como
+um navegador, para o token ter o `auth_time` do login (o password grant não registra). Eles
+também servem para testar a UI sem cadastrar TOTP.
+
+## Critério de pronto da fase 3
+
+| Critério | Como conferir |
+|---|---|
+| N2 pede MED de ponta a ponta e o protocolo aparece no caso e na auditoria | `make check-fase3`; UI, aba "Trilha de auditoria" do caso |
+| N1 tenta MED e o OPA nega com o motivo registrado | `make check-fase3` (`med.requested` `denied` com `policy.deny` e revisão) |
+| A auditoria reconstrói a decisão: transação, score, versão do modelo, quem decidiu, versão da política | `make check-fase3` (`case.decided`); UI, "Reconstrução da decisão" |
+| Alteração de `data.config` com quatro olhos chega ao serviço em segundos, sem reiniciar | `make check-fase3` (quem propõe não aprova; a API de casos usa a revisão nova em ~3 s); UI, "Política e limites" |
 
 ## Critério de pronto da fase 2
 
@@ -150,12 +211,16 @@ services/core/         core de conta corrente
 services/fraud/        antifraude: gateway (regras duras + feature store + modelo + faixas)
 services/spi/          SPI simulado
 services/simulator/    simulador (cenários em scenarios/*.yaml)
-services/bff/          BFF genérico (OIDC + PKCE) que serve a UI
+services/bff/          BFF genérico (OIDC + PKCE, step-up de MFA, várias APIs) que serve a UI
+services/cases/        API de casos (fila, decisão, MED pelo analista)
+services/med/          execução do MED (credencial do SPI, OPA)
+services/policy/       servidor de bundles OPA e data.config com quatro olhos
 services/tools/        contracts-init, realm-sync e smoke
 ui/simulador/          UI React/TypeScript do simulador
+ui/analise/            UI React/TypeScript da análise de fraude
 python/                pacotes Python (uv workspace); securebank-ml = features, treino, inferência
 deploy/mlflow/         imagem do MLflow (servidor num processo só)
-policies/              políticas Rego (a partir da fase 3)
+policies/              políticas Rego (analista.acoes) e o data.config inicial
 docs/adr/              decisões
 ```
 

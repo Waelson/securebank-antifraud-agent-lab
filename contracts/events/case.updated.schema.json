@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/case.updated.schema.json",
+  "title": "CaseUpdated",
+  "description": "Mudança num caso que não é a decisão: atribuição, reatribuição, escalonamento, ou uma ação negada pelo OPA (com os motivos).",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "case.updated"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "case_id",
+            "transfer_id",
+            "action",
+            "status",
+            "actor",
+            "policy"
+          ],
+          "properties": {
+            "case_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "transfer_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "assigned",
+                "reassigned",
+                "escalated",
+                "action_denied"
+              ]
+            },
+            "requested_action": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "assign",
+                "reassign",
+                "decide",
+                "escalate",
+                "request_med",
+                null
+              ],
+              "description": "Em action_denied, a ação que foi pedida."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "open",
+                "assigned",
+                "escalated",
+                "decided"
+              ]
+            },
+            "assignee": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "justification": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000
+            },
+            "actor": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "roles"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "preferred_username do token"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "mfa_age_s": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Segundos desde o último login com MFA (auth_time do token)."
+                }
+              }
+            },
+            "policy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "package",
+                "revision",
+                "allow",
+                "deny"
+              ],
+              "description": "Resposta do OPA embutido (pacote, revisão do bundle, allow e motivos).",
+              "properties": {
+                "package": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                },
+                "allow": {
+                  "type": "boolean"
+                },
+                "deny": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "policy_version": {
+              "type": "string",
+              "description": "Revisão do bundle analista.acoes (igual a policy.revision)."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

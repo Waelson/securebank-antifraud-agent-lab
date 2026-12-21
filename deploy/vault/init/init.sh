@@ -105,6 +105,27 @@ put_client core          core          KC_SECRET_CORE
 put_client fraud         antifraude    KC_SECRET_ANTIFRAUDE
 put_client simulator     simulador     KC_SECRET_SIMULADOR
 put_client bff-simulador bff-simulador KC_SECRET_BFF_SIMULADOR
+# fase 3
+put_client bff-analise   bff-analise   KC_SECRET_BFF_ANALISE
+put_client casos         casos         KC_SECRET_CASOS
+put_client med           servico-med   KC_SECRET_SERVICO_MED
+
+# Chave de assinatura dos bundles do OPA (HS256): o servidor de políticas assina, a API de
+# casos e a execução do MED verificam. Um bundle sem assinatura válida não é carregado.
+if [ -n "${BUNDLE_SIGNING_KEY:-}" ]; then
+  for svc in politicas casos med; do
+    vault kv put "secret/$svc/bundle-signing" key="$BUNDLE_SIGNING_KEY" key_id=securebank-lab >/dev/null
+  done
+  log "  chave dos bundles: secret/{politicas,casos,med}/bundle-signing"
+fi
+
+# Usuários de laboratório do smoke da fase 3 (lab.n1, lab.n2, lab.gestor1, lab.gestor2): a
+# senha e o segredo TOTP ficam só aqui, lidos pelo AppRole do smoke.
+if [ -n "${KC_SECRET_LAB_ANALISTA:-}" ]; then
+  vault kv put secret/lab-smoke/analista client_id=lab-analista client_secret="$KC_SECRET_LAB_ANALISTA" \
+    password="${KC_LAB_USER_PASSWORD:-}" totp_secret="${KC_LAB_TOTP_SECRET:-}" >/dev/null
+  log "  smoke: usuários de laboratório em secret/lab-smoke/analista"
+fi
 
 # Senha do Redis (feature store, fase 2): só para quem lê ou grava o estado das features.
 if [ -n "${REDIS_PASSWORD:-}" ]; then

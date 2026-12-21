@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/med.requested.schema.json",
+  "title": "MedRequested",
+  "description": "Pedido de MED avaliado pelo serviço de execução do MED (ou negado já na API de casos). Executado, negado com os motivos, ou falho no SPI.",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "med.requested"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "med_request_id",
+            "case_id",
+            "transfer_id",
+            "proposer",
+            "status",
+            "policy",
+            "policy_version",
+            "requested_by"
+          ],
+          "properties": {
+            "med_request_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "case_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "transfer_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "e2e_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "amount_cents": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "segment": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "proposer": {
+              "type": "string",
+              "enum": [
+                "analyst",
+                "agent"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "executed",
+                "denied",
+                "failed"
+              ]
+            },
+            "protocol": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "policy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "package",
+                "revision",
+                "allow",
+                "deny"
+              ],
+              "description": "Resposta do OPA embutido (pacote, revisão do bundle, allow e motivos).",
+              "properties": {
+                "package": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "string"
+                },
+                "allow": {
+                  "type": "boolean"
+                },
+                "deny": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "policy_version": {
+              "type": "string"
+            },
+            "evaluated_by": {
+              "type": "string",
+              "enum": [
+                "casos",
+                "execucao-med"
+              ],
+              "description": "Serviço que avaliou a política."
+            },
+            "input": {
+              "type": "object",
+              "description": "Fatos usados na avaliação (vindos das fontes oficiais, não do pedido)."
+            },
+            "justification": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 2000
+            },
+            "typology": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "conta_laranja",
+                "falsa_central",
+                "account_takeover",
+                "falso_parente",
+                "outra",
+                null
+              ]
+            },
+            "requested_by": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "roles"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "preferred_username do token"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "mfa_age_s": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Segundos desde o último login com MFA (auth_time do token)."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

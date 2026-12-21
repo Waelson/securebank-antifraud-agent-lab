@@ -2,7 +2,10 @@
 // Keycloak, tokens guardados no servidor e cookie httpOnly no navegador. Serve a UI
 // (arquivos estáticos) e repassa /api/* para a API com o access token do usuário.
 //
-// O mesmo binário serve as três UIs; nesta fase só a do simulador existe.
+// O mesmo binário serve as três UIs (simulador e análise; RAG na fase 4). Na análise, o
+// BFF também faz o step-up de MFA: /auth/step-up pede ao Keycloak um novo login com o
+// segundo fator (prompt=login, max_age=0) e troca os tokens da sessão; o auth_time novo
+// vai no access token e é o que as APIs conferem antes das ações críticas.
 package main
 
 import (
@@ -49,6 +52,7 @@ type server struct {
 	publicURL string
 	role      string
 	proxy     *httputil.ReverseProxy
+	routes_   map[string]*url.URL // prefixo do caminho (sem /api) -> upstream
 	static    string
 	secure    bool
 }
@@ -101,10 +105,17 @@ func serve(ctx context.Context) error {
 		static:    config.String("STATIC_DIR", "/ui"),
 		secure:    strings.HasPrefix(publicURL, "https://"),
 	}
+	// UPSTREAM_ROUTES="policy=http://politicas:8080,med=http://execucao-med:8080": /api/policy/*
+	// vai para o primeiro; o resto vai para UPSTREAM_URL.
+	s.routes_, err = parseRoutes(config.String("UPSTREAM_ROUTES", ""))
+	if err != nil {
+		return err
+	}
 	s.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(upstream)
-			pr.Out.URL.Path = strings.TrimPrefix(pr.In.URL.Path, "/api")
+			path := strings.TrimPrefix(pr.In.URL.Path, "/api")
+			pr.SetURL(s.upstreamFor(path, upstream))
+			pr.Out.URL.Path = path
 			pr.Out.URL.RawPath = ""
 			pr.Out.Header.Del("Cookie") // o cookie da sessão não sai do BFF
 		},
@@ -116,6 +127,31 @@ func serve(ctx context.Context) error {
 	srv := &http.Server{Addr: config.String("HTTP_ADDR", ":8080"), Handler: otelx.HTTPHandler(securityHeaders(s.routes()), name),
 		ReadHeaderTimeout: 5 * time.Second}
 	return svcx.Serve(ctx, srv)
+}
+
+func parseRoutes(spec string) (map[string]*url.URL, error) {
+	out := map[string]*url.URL{}
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		prefix, raw, ok := strings.Cut(part, "=")
+		u, err := url.Parse(raw)
+		if !ok || err != nil || u.Host == "" {
+			return nil, errors.New("UPSTREAM_ROUTES inválido: " + part)
+		}
+		out[strings.Trim(prefix, "/")] = u
+	}
+	return out, nil
+}
+
+func (s *server) upstreamFor(path string, def *url.URL) *url.URL {
+	first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if u, ok := s.routes_[first]; ok {
+		return u
+	}
+	return def
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -133,6 +169,16 @@ type flow struct {
 	State    string `json:"s"`
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
+	StepUp   bool   `json:"u,omitempty"`
+	Return   string `json:"r,omitempty"`
+}
+
+// safeReturn só aceita caminhos locais (evita open redirect).
+func safeReturn(p string) string {
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.Contains(p, "\\") {
+		return "/"
+	}
+	return p
 }
 
 func (s *server) cookie(name, value string, maxAge int) *http.Cookie {
@@ -141,11 +187,23 @@ func (s *server) cookie(name, value string, maxAge int) *http.Cookie {
 }
 
 // login começa o Authorization Code + PKCE (S256).
-func (s *server) login(w http.ResponseWriter, r *http.Request) {
-	f := flow{State: randomID(24), Nonce: randomID(24), Verifier: oauth2.GenerateVerifier()}
+func (s *server) login(w http.ResponseWriter, r *http.Request) { s.startFlow(w, r, false) }
+
+// stepUp pede ao Keycloak um novo login com MFA, mesmo com a sessão SSO ativa
+// (prompt=login, max_age=0). Na volta, a sessão do BFF recebe os tokens novos, com o
+// auth_time renovado.
+func (s *server) stepUp(w http.ResponseWriter, r *http.Request) { s.startFlow(w, r, true) }
+
+func (s *server) startFlow(w http.ResponseWriter, r *http.Request, stepUp bool) {
+	f := flow{State: randomID(24), Nonce: randomID(24), Verifier: oauth2.GenerateVerifier(), StepUp: stepUp,
+		Return: safeReturn(r.URL.Query().Get("return"))}
 	raw, _ := json.Marshal(f)
 	http.SetCookie(w, s.cookie(flowCookie, base64.RawURLEncoding.EncodeToString(raw), 600))
-	http.Redirect(w, r, s.oauth.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), http.StatusFound)
+	opts := []oauth2.AuthCodeOption{oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)}
+	if stepUp {
+		opts = append(opts, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	}
+	http.Redirect(w, r, s.oauth.AuthCodeURL(f.State, opts...), http.StatusFound)
 }
 
 func (s *server) callback(w http.ResponseWriter, r *http.Request) {
@@ -183,32 +241,46 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 	}
 	_ = idt.Claims(&claims)
+	src := s.oauth.TokenSource(context.WithoutCancel(ctx), tok)
+	if cur := s.session(r); f.StepUp && cur != nil && cur.Username == claims.Username {
+		cur.Replace(src, rawID, rolesOf(tok.AccessToken), authTimeOf(tok.AccessToken))
+		slog.Info("step-up de MFA", "usuario", cur.Username)
+		http.Redirect(w, r, safeReturn(f.Return), http.StatusFound)
+		return
+	}
 	sess := &Session{Username: claims.Username, Name: claims.Name, IDToken: rawID, Roles: rolesOf(tok.AccessToken),
-		src: s.oauth.TokenSource(context.WithoutCancel(ctx), tok)}
+		AuthTime: authTimeOf(tok.AccessToken), src: src}
 	s.sessions.New(sess)
 	http.SetCookie(w, s.cookie(sessionCookie, sess.ID, int(s.sessions.ttl.Seconds())))
 	slog.Info("login", "usuario", sess.Username, "roles", sess.Roles)
-	http.Redirect(w, r, "/", http.StatusFound)
+	http.Redirect(w, r, safeReturn(f.Return), http.StatusFound)
 }
 
-// rolesOf lê os realm roles do access token só para a UI (quem valida é a API).
-func rolesOf(at string) []string {
+type tokenClaims struct {
+	RealmAccess struct {
+		Roles []string `json:"roles"`
+	} `json:"realm_access"`
+	AuthTime int64 `json:"auth_time"`
+}
+
+// claimsOf lê o payload do access token só para a UI (quem valida é a API).
+func claimsOf(at string) tokenClaims {
+	var c tokenClaims
 	parts := strings.Split(at, ".")
 	if len(parts) != 3 {
-		return nil
+		return c
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return nil
-	}
-	var c struct {
-		RealmAccess struct {
-			Roles []string `json:"roles"`
-		} `json:"realm_access"`
+		return c
 	}
 	_ = json.Unmarshal(raw, &c)
-	return c.RealmAccess.Roles
+	return c
 }
+
+func rolesOf(at string) []string { return claimsOf(at).RealmAccess.Roles }
+
+func authTimeOf(at string) int64 { return claimsOf(at).AuthTime }
 
 func (s *server) session(r *http.Request) *Session {
 	c, err := r.Cookie(sessionCookie)
@@ -224,8 +296,18 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusUnauthorized, "unauthorized", "sem sessão")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"username": sess.Username, "name": sess.Name, "roles": sess.Roles,
-		"allowed": s.role == "" || slices.Contains(sess.Roles, s.role), "required_role": s.role})
+	roles, authTime := sess.Snapshot()
+	var mfaAge *int64
+	if authTime > 0 {
+		age := time.Now().Unix() - authTime
+		mfaAge = &age
+	}
+	allowed := s.role == ""
+	for _, req := range strings.Split(s.role, ",") {
+		allowed = allowed || slices.Contains(roles, strings.TrimSpace(req))
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"username": sess.Username, "name": sess.Name, "roles": roles,
+		"allowed": allowed, "required_role": s.role, "auth_time": authTime, "mfa_age_s": mfaAge})
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +356,7 @@ func (s *server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	httpx.Health(mux, nil)
 	mux.HandleFunc("GET /auth/login", s.login)
+	mux.HandleFunc("GET /auth/step-up", s.stepUp)
 	mux.HandleFunc("GET /auth/callback", s.callback)
 	mux.HandleFunc("GET /auth/me", s.me)
 	mux.HandleFunc("POST /auth/logout", s.logout)
