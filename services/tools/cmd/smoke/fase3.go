@@ -296,6 +296,7 @@ func fase3(ctx context.Context, token string, n int) {
 	var opened int
 	// Até 4 min: depois de um check-fase2 grande o core ainda está liquidando a fila no SPI.
 	deadline := time.Now().Add(4 * time.Minute)
+	lastRun := time.Now()
 	for time.Now().Before(deadline) && target == nil {
 		_, raw, _ := send(ctx, http.MethodGet, casesURL+"/cases?view=unassigned&limit=200", n1, nil, nil)
 		var list struct {
@@ -319,6 +320,14 @@ func fase3(ctx context.Context, token string, n int) {
 			}
 		}
 		if target == nil {
+			// Poucos casos por execução (uns 5): às vezes nenhum é COMPLETED dentro do
+			// limite do N2. Sem candidato liquidado em 1 min, gera mais tráfego.
+			if time.Since(lastRun) > time.Minute {
+				extra := startRun(ctx, token, map[string]any{"mode": "continuous", "tps": 100, "total_transfers": 200,
+					"seed": time.Now().Unix() % 1000, "fraud_ratio": 0.3, "step_up_mode": "auto"})
+				fmt.Printf("   nenhum caso liquidado dentro do limite ainda (%d abertos): mais uma execução %s\n", opened, extra)
+				lastRun = time.Now()
+			}
 			time.Sleep(3 * time.Second)
 		}
 	}

@@ -74,6 +74,12 @@ func fase2(ctx context.Context, token string, n int) {
 		step(id != "", "aquecimento do feature store: %d transações legítimas", warm)
 		waitRun(ctx, token, id)
 		waitConsistent(ctx, token, id, int64(warm)*9/10, 60*time.Second)
+		// O core ainda liquida o aquecimento no SPI em lotes: medir com essa fila rodando
+		// mede a disputa de CPU (no CI, NOT_EVALUATED em rajadas), não a inferência.
+		deadline := time.Now().Add(2 * time.Minute)
+		for time.Now().Before(deadline) && coreSummary(ctx, token, id).SettlementPend > 0 {
+			time.Sleep(2 * time.Second)
+		}
 	}
 
 	// 3. Tráfego do simulador passando pelo gateway, Redis e inferência.

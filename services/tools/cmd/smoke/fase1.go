@@ -106,6 +106,7 @@ type summary struct {
 	DecidedEvents    int64            `json:"decided_events"`
 	DecidedPublished int64            `json:"decided_events_published"`
 	PendingStepUp    int64            `json:"pending_step_up"`
+	SettlementPend   int64            `json:"settlement_pending"`
 	LedgerBalanced   bool             `json:"ledger_balanced"`
 }
 
