@@ -12,6 +12,7 @@ config := {
 	"clientes": {
 		"agente-assistente": {"modo": "em_nome_do_analista", "ferramentas": ["mcp-casos/get_case_summary", "mcp-clientes/get_transfers_to_recipient", "mcp-conhecimento/search_policies"]},
 		"agente-investigador": {"modo": "proprio", "ferramentas": ["mcp-casos/get_case_summary", "mcp-clientes/get_transfers_to_recipient"]},
+		"agente-autonomo": {"modo": "proprio", "habilitado": true, "ferramentas": ["mcp-casos/get_case_summary", "mcp-med/propose_med"]},
 	},
 }
 
@@ -101,4 +102,25 @@ test_entidade_de_outro_caso if {
 test_tenant_errado_no_conhecimento if {
 	a := object.union(assistente, {"tenant": "pld"})
 	not ferramentas.allow with input as pedido(a, "mcp-conhecimento", "search_policies") with data.config as config
+}
+
+# --- fase 6: worker autônomo e propose_med
+
+autonomo := {"client": "agente-autonomo", "actor_type": "agent", "subject": "sa-2", "username": "", "roles": [], "segments": [], "tenant": "antifraude"}
+
+test_autonomo_propoe_med if {
+	ferramentas.allow with input as pedido(autonomo, "mcp-med", "propose_med") with data.config as config
+}
+
+test_assistente_nao_propoe_med if {
+	not ferramentas.allow with input as pedido(assistente, "mcp-med", "propose_med") with data.config as config
+}
+
+test_kill_switch_do_worker if {
+	cfg := json.patch(config, [{"op": "replace", "path": "/clientes/agente-autonomo/habilitado", "value": false}])
+	not ferramentas.allow with input as pedido(autonomo, "mcp-casos", "get_case_summary") with data.config as cfg
+	"client agente-autonomo desligado (kill switch)" in ferramentas.deny with input as pedido(autonomo, "mcp-casos", "get_case_summary") with data.config as cfg
+
+	# o kill switch de um client não afeta os outros
+	ferramentas.allow with input as pedido(investigador, "mcp-casos", "get_case_summary") with data.config as cfg
 }

@@ -88,6 +88,20 @@
     },
     {
       "annotations": {
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Reserva a investigação autônoma do caso para esta versão do agente (idempotência do worker por evento). Devolve claimed=false se o caso já foi investigado ou está em investigação. Chamada pelo código do worker, nunca pelo LLM.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "claim_investigation"
+    },
+    {
+      "annotations": {
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": true
@@ -240,6 +254,40 @@
         "type": "object"
       },
       "name": "search_policies"
+    }
+  ],
+  "mcp-med": [
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Classe proposta: propõe o MED do caso investigado com base no dossiê já anexado (output_id). Quem decide é o serviço de execução do MED, pela política med.autonomia, com os fatos das fontes oficiais; a resposta diz se o MED foi executado ou negado, e por quê. Chamada pelo código do worker, nunca pelo LLM.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "justificativa": {
+            "description": "resumo do dossiê, sem dados pessoais",
+            "maxLength": 1000,
+            "minLength": 10,
+            "type": "string"
+          },
+          "output_id": {
+            "description": "dossiê anexado ao caso nesta investigação",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output_id",
+          "justificativa"
+        ],
+        "type": "object"
+      },
+      "name": "propose_med",
+      "title": "Propor MED (classe: proposta)"
     }
   ]
 }

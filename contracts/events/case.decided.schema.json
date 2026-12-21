@@ -182,6 +182,10 @@
             "decided_at": {
               "type": "string",
               "format": "date-time"
+            },
+            "decided_by_agent": {
+              "type": "boolean",
+              "description": "Fase 6: o caso foi decidido pelo MED automático do agente (decided_by.id = client do agente, actor.type = agent). Ausente = decisão humana."
             }
           }
         }

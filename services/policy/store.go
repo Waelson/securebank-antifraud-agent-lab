@@ -27,6 +27,7 @@ type ConfigVersion struct {
 	DecisionNote  *string         `json:"decision_note"`
 	CreatedAt     time.Time       `json:"created_at"`
 	DecidedAt     *time.Time      `json:"decided_at"`
+	Kind          string          `json:"kind"` // change ou kill_switch
 }
 
 // Store guarda as versões.
@@ -41,12 +42,12 @@ type HTTPError struct {
 func (e *HTTPError) Error() string { return e.Message }
 
 const cols = `config_id, bundle, data, status, base_config_id, proposed_by, justification, approved_by,
-	decision_note, created_at, decided_at`
+	decision_note, created_at, decided_at, kind`
 
 func scan(row pgx.Row) (*ConfigVersion, error) {
 	var c ConfigVersion
 	err := row.Scan(&c.ConfigID, &c.Bundle, &c.Data, &c.Status, &c.BaseConfigID, &c.ProposedBy, &c.Justification,
-		&c.ApprovedBy, &c.DecisionNote, &c.CreatedAt, &c.DecidedAt)
+		&c.ApprovedBy, &c.DecisionNote, &c.CreatedAt, &c.DecidedAt, &c.Kind)
 	return &c, err
 }
 
@@ -76,7 +77,7 @@ func (s *Store) List(ctx context.Context, bundle string, limit int) ([]*ConfigVe
 func changed(ctx context.Context, tx pgx.Tx, c *ConfigVersion, status string, before json.RawMessage, revision string, actor string) error {
 	data := map[string]any{"bundle": c.Bundle, "config_id": c.ConfigID, "status": status, "proposed_by": c.ProposedBy,
 		"approved_by": c.ApprovedBy, "justification": c.Justification, "decision_note": c.DecisionNote,
-		"after": json.RawMessage(c.Data), "before": nil, "revision": nil}
+		"after": json.RawMessage(c.Data), "before": nil, "revision": nil, "kind": c.Kind}
 	if before != nil {
 		data["before"] = before
 	}
@@ -183,6 +184,72 @@ func (s *Store) Decide(ctx context.Context, id int64, approve bool, by, note str
 		}
 		rev = revision(out.Bundle, out.ConfigID, out.Data)
 		return changed(ctx, tx, out, "approved", active.Data, rev, by)
+	})
+	return out, rev, err
+}
+
+// KillSwitch grava, sem quatro olhos, uma versão ativa com a autonomia desligada. off recebe
+// o data.config ativo e o devolve com o switch desligado. As propostas pendentes ficam velhas
+// (base diferente) e precisam ser refeitas.
+func (s *Store) KillSwitch(ctx context.Context, bundle string, off func(cfg map[string]any) error, by, justification string,
+	revision func(bundle string, id int64, data []byte) string) (*ConfigVersion, string, error) {
+	var out *ConfigVersion
+	var rev string
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		active, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM config_versions WHERE bundle=$1 AND status='active' FOR UPDATE`, bundle))
+		if err != nil {
+			return err
+		}
+		var cfg map[string]any
+		if err := json.Unmarshal(active.Data, &cfg); err != nil {
+			return err
+		}
+		if err := off(cfg); err != nil {
+			return &HTTPError{http.StatusUnprocessableEntity, "invalid_config", err.Error()}
+		}
+		data, _ := json.Marshal(cfg)
+		if string(compact(data)) == string(compact(active.Data)) {
+			out, rev = active, revision(bundle, active.ConfigID, active.Data)
+			return nil // já desligado: nada a gravar
+		}
+		if _, err := tx.Exec(ctx, `UPDATE config_versions SET status='superseded' WHERE config_id=$1`, active.ConfigID); err != nil {
+			return err
+		}
+		out, err = scan(tx.QueryRow(ctx, `INSERT INTO config_versions (bundle, data, status, base_config_id, proposed_by,
+			justification, approved_by, decision_note, decided_at, kind)
+			VALUES ($1, $2, 'active', $3, $4, $5, $4, 'kill switch: desligar não exige quatro olhos', now(), 'kill_switch')
+			RETURNING `+cols, bundle, compact(data), active.ConfigID, by, justification))
+		if err != nil {
+			return err
+		}
+		rev = revision(bundle, out.ConfigID, out.Data)
+		return changed(ctx, tx, out, "approved", active.Data, rev, by)
+	})
+	return out, rev, err
+}
+
+// Upgrade grava como ativa, pelo "sistema", uma versão que só acrescenta o que a fase nova
+// precisa (do lado seguro). Se a ativa mudou nesse meio tempo, não faz nada.
+func (s *Store) Upgrade(ctx context.Context, bundle string, data []byte, baseID int64,
+	revision func(bundle string, id int64, data []byte) string) (*ConfigVersion, string, error) {
+	var out *ConfigVersion
+	var rev string
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		active, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM config_versions WHERE bundle=$1 AND status='active' FOR UPDATE`, bundle))
+		if err != nil || active.ConfigID != baseID {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE config_versions SET status='superseded' WHERE config_id=$1`, active.ConfigID); err != nil {
+			return err
+		}
+		out, err = scan(tx.QueryRow(ctx, `INSERT INTO config_versions (bundle, data, status, base_config_id, proposed_by,
+			justification, approved_by, decided_at) VALUES ($1, $2, 'active', $3, 'sistema',
+			'atualização da fase nova: só acrescenta, desligado', 'sistema', now()) RETURNING `+cols, bundle, data, active.ConfigID))
+		if err != nil {
+			return err
+		}
+		rev = revision(bundle, out.ConfigID, out.Data)
+		return changed(ctx, tx, out, "approved", active.Data, rev, "sistema")
 	})
 	return out, rev, err
 }

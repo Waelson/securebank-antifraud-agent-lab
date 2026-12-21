@@ -3,6 +3,7 @@ package opax
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -133,5 +134,21 @@ func TestFollow(t *testing.T) {
 	waitRev("r100")
 	if d, _ := e.Eval(ctx, map[string]any{"actor_type": "human", "amount_cents": 1000}); d.Allow {
 		t.Fatal("o novo limite deveria valer sem reiniciar")
+	}
+}
+
+func TestEvalInfo(t *testing.T) {
+	ctx := context.Background()
+	e, err := New(ctx, Policy{Package: "exemplo.info", Revision: "r1", Modules: map[string]string{"i.rego": `package exemplo.info
+import rego.v1
+default allow := true
+info := {"dobro": input.n * 2}
+`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := e.Eval(ctx, map[string]any{"n": 21})
+	if err != nil || !d.Allow || d.Info["dobro"] != json.Number("42") && d.Info["dobro"] != float64(42) {
+		t.Fatalf("info: %+v %v (%T)", d, err, d.Info["dobro"])
 	}
 }

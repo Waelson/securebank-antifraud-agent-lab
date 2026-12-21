@@ -6,7 +6,9 @@
 //	             embutido (analista.acoes) e só então chama o SPI simulado com a
 //	             credencial do serviço, que fica no Vault e nunca sai daqui.
 //
-// Na fase 6 o mesmo serviço recebe as propostas do agente (pacote med.autonomia).
+// Fase 6: o mesmo serviço recebe as propostas do agente (servidor mcp-med), avalia o pacote
+// med.autonomia (bundle "autonomia"), reserva uma vaga do limite diário com INCR no Redis e
+// só então chama o SPI. O kill switch (data.config) chega aqui em segundos.
 package main
 
 import (
@@ -16,6 +18,9 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+	_ "time/tzdata" // America/Sao_Paulo na imagem distroless (o dia do limite diário)
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/waelson/securebank-antifraud-agent-lab/services/pkg/auth"
 	"github.com/waelson/securebank-antifraud-agent-lab/services/pkg/config"
@@ -30,7 +35,7 @@ import (
 
 const (
 	serviceName = "execucao-med"
-	version     = "0.3.0"
+	version     = "0.6.0"
 )
 
 //go:embed migrations/*.sql
@@ -98,13 +103,32 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	autonomy, err := opax.New(ctx, opax.DenyAll("med.autonomia"))
+	if err != nil {
+		return err
+	}
+	rs, err := vc.KV(ctx, config.String("VAULT_REDIS_SECRET", "med/redis"))
+	if err != nil {
+		return err
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: rs["host"] + ":" + rs["port"], Password: rs["password"],
+		ReadTimeout: 500 * time.Millisecond, DialTimeout: time.Second, PoolSize: 8})
+	defer rdb.Close()
+	loc, err := time.LoadLocation(config.String("MED_DAY_TZ", "America/Sao_Paulo"))
+	if err != nil {
+		return err
+	}
 	producer, err := kafkax.NewProducer(config.List("KAFKA_BROKERS", []string{"kafka:9092"}))
 	if err != nil {
 		return err
 	}
 	defer producer.Close()
 
-	errc := make(chan error, 3)
+	errc := make(chan error, 4)
+	go func() {
+		errc <- autonomy.Follow(ctx, opax.BundleSource{URL: config.String("AUTONOMY_BUNDLE_URL", "http://politicas:8080/bundles/autonomia.tar.gz"),
+			HTTP: svcHTTP, Key: signing["key"], Interval: config.Duration("BUNDLE_POLL", 5*time.Second)})
+	}()
 	go func() {
 		errc <- engine.Follow(ctx, opax.BundleSource{URL: config.String("BUNDLE_URL", "http://politicas:8080/bundles/analista.tar.gz"),
 			HTTP: svcHTTP, Key: signing["key"], Interval: config.Duration("BUNDLE_POLL", 5*time.Second)})
@@ -117,6 +141,8 @@ func serve(ctx context.Context) error {
 		CasesURL: config.String("CASES_URL", "http://casos:8080"),
 		CoreURL:  config.String("CORE_URL", "http://core:8080"),
 		SPIURL:   config.String("SPI_URL", "http://spi:8080"),
+		Autonomy: autonomy, ProposalClients: config.List("PROPOSAL_CLIENTS", []string{"mcp-med"}),
+		Counter: &RedisCounter{R: rdb, Prefix: config.String("MED_DAILY_KEY", "med:autonomo:diario:"), Loc: loc},
 	}
 	mux := http.NewServeMux()
 	httpx.Health(mux, map[string]httpx.Check{
@@ -125,6 +151,9 @@ func serve(ctx context.Context) error {
 		"politica": func(context.Context) error {
 			if !engine.Loaded() {
 				return errors.New("bundle analista ainda não carregado")
+			}
+			if !autonomy.Loaded() {
+				return errors.New("bundle autonomia ainda não carregado")
 			}
 			return nil
 		},

@@ -136,6 +136,8 @@ put_client bff-rag       bff-rag       KC_SECRET_BFF_RAG
 put_client mcp-casos        mcp-casos        KC_SECRET_MCP_CASOS
 put_client mcp-clientes     mcp-clientes     KC_SECRET_MCP_CLIENTES
 put_client mcp-conhecimento mcp-conhecimento KC_SECRET_MCP_CONHECIMENTO
+# fase 6: servidor MCP do MED (propose_med -> execução do MED)
+put_client mcp-med          mcp-med          KC_SECRET_MCP_MED
 # O worker do agente tem dois clients: o assistente (token exchange em nome do analista) e o
 # investigador (client credentials, sem humano: avaliação e, na fase 6, o worker por evento).
 if [ -n "${KC_SECRET_AGENTE_ASSISTENTE:-}" ]; then
@@ -148,11 +150,21 @@ if [ -n "${KC_SECRET_AGENTE_INVESTIGADOR:-}" ]; then
     client_secret="$KC_SECRET_AGENTE_INVESTIGADOR" >/dev/null
   log "  keycloak: client agente-investigador (secret/agent-worker/keycloak-investigador)"
 fi
+# Fase 6: o worker autônomo tem client próprio (agente-autonomo): kill switch separado da
+# avaliação e o único que alcança o mcp-med. O smoke da fase 6 recebe uma cópia para disparar
+# 21 propostas ao mesmo tempo (teste do limite diário); fora do laboratório, isso não existiria.
+if [ -n "${KC_SECRET_AGENTE_AUTONOMO:-}" ]; then
+  for svc in agent-worker lab-smoke; do
+    vault kv put "secret/$svc/keycloak-autonomo" client_id=agente-autonomo \
+      client_secret="$KC_SECRET_AGENTE_AUTONOMO" >/dev/null
+  done
+  log "  keycloak: client agente-autonomo (secret/{agent-worker,lab-smoke}/keycloak-autonomo)"
+fi
 
 # Chave de assinatura dos bundles do OPA (HS256): o servidor de políticas assina, a API de
 # casos e a execução do MED verificam. Um bundle sem assinatura válida não é carregado.
 if [ -n "${BUNDLE_SIGNING_KEY:-}" ]; then
-  for svc in politicas casos med mcp-casos mcp-clientes mcp-conhecimento; do
+  for svc in politicas casos med mcp-casos mcp-clientes mcp-conhecimento mcp-med; do
     vault kv put "secret/$svc/bundle-signing" key="$BUNDLE_SIGNING_KEY" key_id=securebank-lab >/dev/null
   done
   log "  chave dos bundles: secret/{politicas,casos,med,mcp-*}/bundle-signing"
@@ -167,8 +179,9 @@ if [ -n "${KC_SECRET_LAB_ANALISTA:-}" ]; then
 fi
 
 # Senha do Redis (feature store, fase 2): só para quem lê ou grava o estado das features.
+# Fase 6: a execução do MED guarda ali o limite diário de MEDs automáticos (INCR atômico).
 if [ -n "${REDIS_PASSWORD:-}" ]; then
-  for svc in fraud ml-featurestore; do
+  for svc in fraud ml-featurestore med; do
     vault kv put "secret/$svc/redis" host=redis port=6379 password="$REDIS_PASSWORD" >/dev/null
     log "  redis: secret/$svc/redis"
   done

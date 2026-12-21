@@ -30,6 +30,23 @@
         "mcp-clientes/get_transfers_to_recipient",
         "mcp-conhecimento/search_policies"
       ]
+    },
+    "agente-autonomo": {
+      "modo": "proprio",
+      "habilitado": false,
+      "ferramentas": [
+        "mcp-casos/get_case_summary",
+        "mcp-casos/get_transaction_history",
+        "mcp-casos/get_related_cases",
+        "mcp-casos/attach_agent_output",
+        "mcp-casos/claim_investigation",
+        "mcp-clientes/get_customer_profile",
+        "mcp-clientes/get_recipient_profile",
+        "mcp-clientes/get_device_links",
+        "mcp-clientes/get_transfers_to_recipient",
+        "mcp-conhecimento/search_policies",
+        "mcp-med/propose_med"
+      ]
     }
   }
 }

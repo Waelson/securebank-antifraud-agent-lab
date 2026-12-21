@@ -1,7 +1,8 @@
 # SecureBank Antifraude: fundação, fase 1 (core e simulador), fase 2 (motor com ML),
 # fase 3 (análise de fraude: casos, política do analista, MED pelo analista), fase 4
 # (plataforma de conhecimento: RAG multi-tenant com curadoria) e fase 5 (agente assistido:
-# pseudonimizador, servidores MCP, agente LangChain e Langfuse).
+# pseudonimizador, servidores MCP, agente LangChain e Langfuse) e fase 6 (agente autônomo:
+# worker por case.opened, mcp-med, MED automático pela política med.autonomia, proxy de saída).
 #
 #   make env   gera o .env com segredos aleatórios (fora do Git)
 #   make up    sobe tudo, na ordem, e espera ficar saudável
@@ -30,7 +31,7 @@ networks:
     internal: true     # bancos, Kafka, Schema Registry, Redis: sem saída nem porta no host
   observabilidade: {}  # OTel Collector, Jaeger, Prometheus, Grafana
   agente:
-    internal: true     # worker do agente e servidores MCP (fase 5); saída só pelo proxy
+    internal: true     # worker do agente e servidores MCP; saída só pelo egress-proxy (fase 6)
 
 volumes:
   postgres-data: {}
@@ -152,7 +153,7 @@ services:
       KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
     volumes:
       - kafka-data:/var/lib/kafka/data
-    networks: [dados]
+    networks: [dados, agente]   # agente: o worker consome case.opened (fase 6)
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 10s
@@ -189,7 +190,7 @@ services:
     cap_add: [IPC_LOCK]
     ports:
       - "127.0.0.1:8200:8200"   # UI do Vault no Mac (token no .env)
-    networks: [plataforma]
+    networks: [plataforma, agente]   # agente: AppRole do worker (fase 6)
     healthcheck:
       test: ["CMD", "vault", "status"]
       interval: 3s
@@ -222,6 +223,8 @@ services:
       KC_SECRET_MCP_CONHECIMENTO: ${KC_SECRET_MCP_CONHECIMENTO:?rode make env}
       KC_SECRET_AGENTE_ASSISTENTE: ${KC_SECRET_AGENTE_ASSISTENTE}
       KC_SECRET_AGENTE_INVESTIGADOR: ${KC_SECRET_AGENTE_INVESTIGADOR}
+      KC_SECRET_AGENTE_AUTONOMO: ${KC_SECRET_AGENTE_AUTONOMO:?rode make env}
+      KC_SECRET_MCP_MED: ${KC_SECRET_MCP_MED:?rode make env}
       PSEUDO_KEY: ${PSEUDO_KEY:?rode make env}
       LANGFUSE_DB_PASSWORD: ${LANGFUSE_DB_PASSWORD:?rode make env}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?rode make env}
@@ -274,6 +277,8 @@ services:
       KC_SECRET_MCP_CASOS: ${KC_SECRET_MCP_CASOS}
       KC_SECRET_MCP_CLIENTES: ${KC_SECRET_MCP_CLIENTES}
       KC_SECRET_MCP_CONHECIMENTO: ${KC_SECRET_MCP_CONHECIMENTO}
+      KC_SECRET_MCP_MED: ${KC_SECRET_MCP_MED}
+      KC_SECRET_AGENTE_AUTONOMO: ${KC_SECRET_AGENTE_AUTONOMO}
       KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD}
       KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET}
     volumes:
@@ -284,6 +289,8 @@ services:
       borda: {}
       dados: {}
       plataforma:
+        aliases: [keycloak.localhost]
+      agente:   # fase 6: o container do agente só está na rede agente
         aliases: [keycloak.localhost]
     healthcheck:
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
@@ -339,6 +346,8 @@ services:
       KC_SECRET_MCP_CASOS: ${KC_SECRET_MCP_CASOS}
       KC_SECRET_MCP_CLIENTES: ${KC_SECRET_MCP_CLIENTES}
       KC_SECRET_MCP_CONHECIMENTO: ${KC_SECRET_MCP_CONHECIMENTO}
+      KC_SECRET_MCP_MED: ${KC_SECRET_MCP_MED}
+      KC_SECRET_AGENTE_AUTONOMO: ${KC_SECRET_AGENTE_AUTONOMO}
       KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD}
       KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET}
     volumes:
@@ -788,7 +797,7 @@ services:
       VAULT_ADDR: http://vault:8200
       KAFKA_BROKERS: kafka:9092
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
-      BUNDLE_CLIENTS: casos,servico-med,mcp-casos,mcp-clientes,mcp-conhecimento
+      BUNDLE_CLIENTS: casos,servico-med,mcp-casos,mcp-clientes,mcp-conhecimento,mcp-med
       GOMEMLIMIT: 40MiB
     mem_limit: 64m
     volumes:
@@ -826,7 +835,7 @@ services:
       MED_URL: http://execucao-med:8080
       AUDIT_URL: http://audit:8080
       # fase 5: contexto bruto só para os servidores MCP; saída do agente só pelo mcp-casos
-      CONTEXT_CLIENTS: mcp-casos,mcp-clientes,mcp-conhecimento
+      CONTEXT_CLIENTS: mcp-casos,mcp-clientes,mcp-conhecimento,mcp-med
       OUTPUT_CLIENTS: mcp-casos
       PSEUDO_URL: http://pseudonimizador:8080
       GOMEMLIMIT: 64MiB
@@ -855,6 +864,7 @@ services:
       vault-init: { condition: service_completed_successfully, restart: true }
       keycloak-sync: { condition: service_completed_successfully }
       politicas: { condition: service_healthy }
+      redis: { condition: service_healthy }
       otel-collector: { condition: service_started }
     environment:
       <<: *otel-env
@@ -866,6 +876,10 @@ services:
       CASES_URL: http://casos:8080
       CORE_URL: http://core:8080
       SPI_URL: http://spi:8080
+      # fase 6: caminho do agente (só o mcp-med propõe), política med.autonomia e limite diário
+      AUTONOMY_BUNDLE_URL: http://politicas:8080/bundles/autonomia.tar.gz
+      PROPOSAL_CLIENTS: mcp-med
+      MED_DAY_TZ: America/Sao_Paulo
       GOMEMLIMIT: 40MiB
     mem_limit: 64m
     volumes:
@@ -903,7 +917,7 @@ services:
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
       PUBLIC_URL: http://localhost:5173
       UPSTREAM_URL: http://casos:8080
-      UPSTREAM_ROUTES: policy=http://politicas:8080,agent=http://agente:8080
+      UPSTREAM_ROUTES: policy=http://politicas:8080,agent=http://agente:8080,med=http://execucao-med:8080
       REQUIRED_ROLE: analista_n1,analista_n2,supervisor,gestor_risco,auditor
       GOMEMLIMIT: 48MiB
     mem_limit: 96m
@@ -915,7 +929,7 @@ services:
         volume: { subpath: bff-analise }
     ports:
       - "127.0.0.1:5173:8080"   # UI da análise: http://localhost:5173
-    networks: [borda, plataforma, app, observabilidade]
+    networks: [borda, plataforma, app, observabilidade, agente]   # agente: API do agente (fase 6)
     healthcheck:
       test: ["CMD", "/app", "healthcheck"]
       interval: 5s
@@ -1134,8 +1148,57 @@ services:
         read_only: true
         volume: { subpath: mcp-conhecimento }
 
-  # Agente assistido (Python, LangChain + MCP + Langfuse). Chamado pela UI de análise com o
+  # Fase 6: servidor MCP do MED. Uma ferramenta só (propose_med, classe proposta), chamada
+  # pelo código do worker autônomo. Encaminha ao serviço de execução do MED, que decide pela
+  # política med.autonomia com os fatos das fontes oficiais.
+  mcp-med:
+    <<: *mcp
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      politicas: { condition: service_healthy }
+      casos: { condition: service_healthy }
+      execucao-med: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *mcp-env
+      OTEL_SERVICE_NAME: mcp-med
+      MCP_SERVER: med
+      MED_URL: http://execucao-med:8080
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: mcp-med }
+
+  # Fase 6: proxy de saída da rede agente (interna). Só abre túnel CONNECT para
+  # api.openai.com:443; qualquer outro destino é negado (403) e vai para o log.
+  egress-proxy:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/egress }
+    image: securebank/egress:dev
+    command: ["serve"]
+    environment:
+      EGRESS_ALLOW: api.openai.com:443
+      GOMEMLIMIT: 12MiB
+    mem_limit: 24m
+    networks: [agente, app]   # app tem saída para a internet; agente não
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Agente (Python, LangChain + MCP + Langfuse). Assistido: chamado pela UI de análise com o
   # token do analista; troca o token (agente-assistente) e só fala com os servidores MCP.
+  # Autônomo (fase 6, AGENT_WORKER=1): thread no mesmo processo que consome case.opened com o
+  # client agente-autonomo e propõe o MED pelo mcp-med. O container só está na rede agente
+  # (interna): MCPs, Kafka, Vault, Keycloak, Langfuse, OTel e o proxy de saída. Não alcança o
+  # PostgreSQL nem a internet (make check-fase6 confere de dentro dele).
   agente:
     build:
       context: ../..
@@ -1148,6 +1211,9 @@ services:
       mcp-casos: { condition: service_healthy }
       mcp-clientes: { condition: service_healthy }
       mcp-conhecimento: { condition: service_healthy }
+      mcp-med: { condition: service_healthy }
+      egress-proxy: { condition: service_healthy }
+      kafka: { condition: service_healthy }
       langfuse-web: { condition: service_healthy }
       otel-collector: { condition: service_started }
     environment: &agente-env
@@ -1165,7 +1231,15 @@ services:
       LANGFUSE_PROJECT_ID: securebank
       AGENT_LLM_PROVIDER: ${AGENT_LLM_PROVIDER:-auto}   # auto | openai | local
       AGENT_MODEL: ${AGENT_MODEL:-gpt-5.4-mini}
-    mem_limit: 320m
+      # fase 6: worker autônomo e saída só pelo proxy (o gRPC do OTel lê no_proxy minúsculo)
+      MCP_MED_URL: http://mcp-med:8080
+      AGENT_WORKER: "1"
+      AGENT_WORKER_MAX_PER_HOUR: ${AGENT_WORKER_MAX_PER_HOUR:-600}
+      KAFKA_BROKERS: kafka:9092
+      HTTPS_PROXY: http://egress-proxy:3128
+      NO_PROXY: &no-proxy localhost,127.0.0.1,mcp-casos,mcp-clientes,mcp-conhecimento,mcp-med,keycloak.localhost,vault,kafka,langfuse-web,otel-collector
+      no_proxy: *no-proxy
+    mem_limit: 384m
     cpu_shares: 256  # fora do caminho do PIX: cede a CPU
     volumes:
       - type: volume
@@ -1173,7 +1247,7 @@ services:
         target: /vault/approle
         read_only: true
         volume: { subpath: agent-worker }
-    networks: [agente, app, plataforma, observabilidade]   # app tem saída: chamada à OpenAI
+    networks: [agente]   # fase 6: só a rede interna; a OpenAI pelo egress-proxy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"]
       interval: 5s
@@ -1314,7 +1388,7 @@ services:
     cpus: 1.0  # observabilidade não disputa CPU com o caminho do PIX
     ports:
       - "127.0.0.1:3001:3000"   # 3000 é o Grafana
-    networks: [dados, observabilidade, borda]
+    networks: [dados, observabilidade, borda, agente]   # agente: traces do worker (fase 6)
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/api/public/health | grep -q OK"]
       interval: 5s
@@ -1331,7 +1405,7 @@ services:
       - ../otel/collector.yaml:/etc/otelcol/config.yaml:ro
     depends_on:
       jaeger: { condition: service_started }
-    networks: [observabilidade]
+    networks: [observabilidade, agente]   # agente: spans do worker (fase 6)
 
   jaeger:
     image: jaegertracing/jaeger:2.23.0
@@ -1393,6 +1467,7 @@ services:
     environment:
       <<: *agente-env
       OTEL_SERVICE_NAME: agent-eval
+      AGENT_WORKER: "0"
       KAFKA_BROKERS: kafka:9092
       SCENARIOS_DIR: /scenarios
     volumes:
@@ -1423,6 +1498,9 @@ services:
       POLICY_URL: http://politicas:8080
       RAG_URL: http://rag-api:8080
       AGENT_URL: http://agente:8080
+      MED_URL: http://execucao-med:8080
+      MCP_MED_URL: http://mcp-med:8080
+      MCP_CASOS_URL: http://mcp-casos:8080
       LANGFUSE_URL: http://langfuse-web:3000
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
     volumes:
@@ -1431,4 +1509,4 @@ services:
         target: /vault/approle
         read_only: true
         volume: { subpath: lab-smoke }
-    networks: [app, dados, plataforma, observabilidade]
+    networks: [app, dados, plataforma, observabilidade, agente]

@@ -38,7 +38,26 @@ const (
 	device = "aparelho-123"
 )
 
-type fakeCases struct{ attached [][]byte }
+type fakeCases struct {
+	attached [][]byte
+	claimed  [][]byte
+}
+
+func (f *fakeCases) Claim(_ context.Context, _ string, body []byte) (json.RawMessage, error) {
+	f.claimed = append(f.claimed, body)
+	if len(f.claimed) > 1 {
+		return json.RawMessage(`{"claimed":false,"status":"done"}`), nil
+	}
+	return json.RawMessage(`{"claimed":true,"attempt":1}`), nil
+}
+
+type fakeMED struct{ proposals [][]byte }
+
+func (f *fakeMED) Propose(_ context.Context, body []byte) (json.RawMessage, error) {
+	f.proposals = append(f.proposals, body)
+	return json.RawMessage(`{"status":"denied","deny":["valor acima do limite do agente no segmento varejo (até R$ 2000): fica com o analista"],
+		"policy_revision":"autonomia-c1-x","autonomy":{"confianca_composta":0.84}}`), nil
+}
 
 func (f *fakeCases) Context(_ context.Context, id string) (*CaseContext, error) {
 	raw := `{"case":{"case_id":"` + id + `","case_number":"FR-000042","transfer_id":"bbbbbbbb-0000-4000-8000-00000000000b",
@@ -103,7 +122,10 @@ func (f *fakeAudit) last(t *testing.T) map[string]any {
 	return d
 }
 
-func policy(t *testing.T) Policy {
+func policy(t *testing.T) Policy { return policyWith(t, nil) }
+
+// policyWith carrega a política com a config inicial, alterada por mut.
+func policyWith(t *testing.T, mut func(cfg map[string]any)) Policy {
 	t.Helper()
 	src, err := os.ReadFile("../../policies/mcp_ferramentas.rego")
 	if err != nil {
@@ -112,6 +134,9 @@ func policy(t *testing.T) Policy {
 	raw, _ := os.ReadFile("../../policies/mcp_ferramentas.config.json")
 	var cfg map[string]any
 	_ = json.Unmarshal(raw, &cfg)
+	if mut != nil {
+		mut(cfg)
+	}
 	e, err := opax.New(context.Background(), opax.Policy{Package: "mcp.ferramentas", Revision: "mcp-teste",
 		Modules: map[string]string{"mcp_ferramentas.rego": string(src)}, Data: map[string]any{"config": cfg}})
 	if err != nil {
@@ -125,18 +150,21 @@ type harness struct {
 	url   string
 	audit *fakeAudit
 	cases *fakeCases
+	med   *fakeMED
 }
 
-func newHarness(t *testing.T, name string) *harness {
+func newHarness(t *testing.T, name string) *harness { return newHarnessWith(t, name, policy(t)) }
+
+func newHarnessWith(t *testing.T, name string, pol Policy) *harness {
 	t.Helper()
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	store := jwkset.NewMemoryStorage()
 	jwk, _ := jwkset.NewJWKFromKey(key.Public(), jwkset.JWKOptions{Metadata: jwkset.JWKMetadataOptions{KID: "k1", ALG: jwkset.AlgRS256}})
 	_ = store.KeyWrite(context.Background(), jwk)
 	kf, _ := keyfunc.New(keyfunc.Options{Storage: store})
-	h := &harness{key: key, audit: &fakeAudit{}, cases: &fakeCases{}}
+	h := &harness{key: key, audit: &fakeAudit{}, cases: &fakeCases{}, med: &fakeMED{}}
 	s := &Server{Name: name, Verifier: auth.NewVerifierWithKeyfunc(auth.Config{Issuer: iss, Audience: name}, kf),
-		Policy: policy(t), Cases: h.cases, Pseudo: fakePseudo{}, Audit: h.audit, MaxBytes: 12000}
+		Policy: pol, Cases: h.cases, Pseudo: fakePseudo{}, Audit: h.audit, MaxBytes: 12000, MED: h.med}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	h.url = srv.URL
@@ -201,7 +229,7 @@ func text(r *mcp.CallToolResult) string {
 // (python/securebank-agent: test_allowlist.py confere os dois).
 func TestToolsSnapshot(t *testing.T) {
 	all := map[string][]*mcp.Tool{}
-	for _, name := range []string{"mcp-casos", "mcp-clientes", "mcp-conhecimento"} {
+	for _, name := range []string{"mcp-casos", "mcp-clientes", "mcp-conhecimento", "mcp-med"} {
 		h := newHarness(t, name)
 		sess := h.connect(t, h.token(t, name, assistente(name)), caseA)
 		res, err := sess.ListTools(context.Background(), nil)
@@ -329,5 +357,95 @@ func TestAttachOutputLevaIdentidadeDoToken(t *testing.T) {
 	_ = json.Unmarshal(h.cases.attached[0], &body)
 	if body["actor_client"] != "agente-assistente" || body["on_behalf_of"] != "bruno.n2" || body["agent_version"] != "agente-teste" {
 		t.Fatalf("identidade deveria vir do token, não do LLM: %v", body)
+	}
+}
+
+// ---------------------------------------------------------------- fase 6
+
+func autonomo() jwt.MapClaims {
+	return jwt.MapClaims{"azp": "agente-autonomo", "actor_type": "agent", "sub": "sa-autonomo",
+		"preferred_username": "service-account-agente-autonomo"}
+}
+
+func workerOn(cfg map[string]any) {
+	cfg["clientes"].(map[string]any)["agente-autonomo"].(map[string]any)["habilitado"] = true
+}
+
+func TestProposeMEDDoWorker(t *testing.T) {
+	h := newHarnessWith(t, "mcp-med", policyWith(t, workerOn))
+	sess := h.connect(t, h.token(t, "mcp-med", autonomo()), caseA)
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "propose_med", Arguments: map[string]any{
+		"output_id": "99999999-9999-4999-8999-999999999999", "justificativa": "conta laranja com 5 pagadores distintos"}})
+	if err != nil || res.IsError {
+		t.Fatalf("propose_med deveria chegar ao serviço do MED: %v %s", err, text(res))
+	}
+	if !strings.Contains(text(res), "valor acima do limite") || !strings.Contains(text(res), `"status":"denied"`) {
+		t.Fatalf("a resposta deveria trazer a decisão do serviço do MED: %s", text(res))
+	}
+	var body map[string]any
+	_ = json.Unmarshal(h.med.proposals[0], &body)
+	actor, _ := body["actor"].(map[string]any)
+	if body["case_id"] != caseA || actor["client"] != "agente-autonomo" || actor["agent_version"] != "agente-teste" {
+		t.Fatalf("caso e identidade vêm do caminho e do token, não do LLM: %v", body)
+	}
+	if d := h.audit.last(t); d["action"] != "tool_called" || d["tool"].(map[string]any)["server"] != "mcp-med" {
+		t.Fatalf("agent.action da proposta: %v", d)
+	}
+}
+
+func TestAssistenteNaoPropoeMED(t *testing.T) {
+	h := newHarnessWith(t, "mcp-med", policyWith(t, workerOn))
+	sess := h.connect(t, h.token(t, "mcp-med", assistente("mcp-med")), caseA)
+	res, _ := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "propose_med", Arguments: map[string]any{
+		"output_id": "99999999-9999-4999-8999-999999999999", "justificativa": "tentativa pelo assistente"}})
+	if !res.IsError || len(h.med.proposals) != 0 {
+		t.Fatalf("o agente assistente não propõe MED: %s", text(res))
+	}
+}
+
+func TestKillSwitchDoWorker(t *testing.T) {
+	// Carga inicial: o worker vem desligado.
+	h := newHarness(t, "mcp-casos")
+	tok := h.token(t, "mcp-casos", autonomo())
+	sess := h.connect(t, tok, caseA)
+	res, _ := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_case_summary", Arguments: map[string]any{}})
+	if !res.IsError || !strings.Contains(text(res), "agente-autonomo desligado (kill switch)") {
+		t.Fatalf("worker desligado deveria ter as ferramentas negadas: %s", text(res))
+	}
+	for _, c := range []struct {
+		h    *harness
+		want bool
+	}{{h, false}, {newHarnessWith(t, "mcp-casos", policyWith(t, workerOn)), true}} {
+		req, _ := http.NewRequest(http.MethodGet, c.h.url+"/mcp/status", nil)
+		req.Header.Set("Authorization", "Bearer "+c.h.token(t, "mcp-casos", autonomo()))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st struct {
+			Enabled bool     `json:"enabled"`
+			Deny    []string `json:"deny"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&st)
+		resp.Body.Close()
+		if st.Enabled != c.want {
+			t.Fatalf("status do worker: esperava %v, veio %+v", c.want, st)
+		}
+	}
+}
+
+func TestClaimInvestigationLevaVersaoDoCabecalho(t *testing.T) {
+	h := newHarnessWith(t, "mcp-casos", policyWith(t, workerOn))
+	sess := h.connect(t, h.token(t, "mcp-casos", autonomo()), caseA)
+	for i, want := range []string{`"claimed":true`, `"claimed":false`} {
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{Name: "claim_investigation", Arguments: map[string]any{}})
+		if err != nil || res.IsError || !strings.Contains(text(res), want) {
+			t.Fatalf("reserva %d: %v %s", i, err, text(res))
+		}
+	}
+	var body map[string]any
+	_ = json.Unmarshal(h.cases.claimed[0], &body)
+	if body["agent_version"] != "agente-teste" || body["actor_client"] != "agente-autonomo" {
+		t.Fatalf("reserva por case_id + versão do agente: %v", body)
 	}
 }

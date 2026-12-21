@@ -2,6 +2,7 @@
 
     POST /agent/cases/{case_id}/dossier   monta o dossiê e anexa ao caso
     POST /agent/cases/{case_id}/chat      {"pergunta": "...", "historico": [{"pergunta","resposta"}]}
+    GET  /agent/worker                    estado e métricas do worker autônomo (fase 6)
     GET  /healthz | /readyz
 
 O analista só alcança casos do próprio segmento: quem confere é a política mcp.ferramentas
@@ -36,7 +37,7 @@ class ChatIn(BaseModel):
     historico: list[TurnIn] = Field(default_factory=list, max_length=4)
 
 
-def create_app(agent: Investigador, verify: Any, ready: Any = lambda: True) -> FastAPI:
+def create_app(agent: Investigador, verify: Any, ready: Any = lambda: True, worker: Any = None) -> FastAPI:
     app = FastAPI(title="Agente assistido", version=AGENT_VERSION, docs_url=None, redoc_url=None)
 
     @app.get("/healthz")
@@ -70,5 +71,11 @@ def create_app(agent: Investigador, verify: Any, ready: Any = lambda: True) -> F
     ) -> dict[str, Any]:
         hist = [Turn(t.pergunta, t.resposta) for t in body.historico]
         return await guarded(agent.chat(case_id, body.pergunta, analyst, hist))
+
+    @app.get("/agent/worker")
+    def worker_status(analyst: Analyst = Depends(verify)) -> dict[str, Any]:  # noqa: B008 - padrão do FastAPI
+        if worker is None:
+            return {"configured": False, "running": False, "enabled": False}
+        return {"configured": True, **worker.public()}
 
     return app

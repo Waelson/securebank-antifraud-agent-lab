@@ -3,15 +3,17 @@ import { api, ApiError, roleLabel, type Me } from "./api/client";
 import { FilaView } from "./views/Fila";
 import { CasoView } from "./views/Caso";
 import { PoliticaView } from "./views/Politica";
+import { AutonomoView } from "./views/Autonomo";
 
-// Navegação por hash (#/fila, #/caso/<id>, #/politica): o step-up de MFA volta para a mesma tela.
-type Route = { name: "fila" } | { name: "caso"; id: string } | { name: "politica" };
+// Navegação por hash (#/fila, #/caso/<id>, #/politica, #/agente): o step-up de MFA volta para a mesma tela.
+type Route = { name: "fila" } | { name: "caso"; id: string } | { name: "politica" } | { name: "agente" };
 
 function parseHash(): Route {
   const h = window.location.hash.replace(/^#\/?/, "");
   const [name, id] = h.split("/");
   if (name === "caso" && id) return { name: "caso", id };
   if (name === "politica") return { name: "politica" };
+  if (name === "agente") return { name: "agente" };
   return { name: "fila" };
 }
 
@@ -64,8 +66,11 @@ export function App() {
           <span className="badge lab">laboratório</span>
         </div>
         <nav>
-          <button className={route.name !== "politica" ? "tab active" : "tab"} onClick={() => go("/fila")}>
+          <button className={route.name === "fila" || route.name === "caso" ? "tab active" : "tab"} onClick={() => go("/fila")}>
             Fila de casos
+          </button>
+          <button className={route.name === "agente" ? "tab active" : "tab"} onClick={() => go("/agente")}>
+            Agente autônomo
           </button>
           <button className={route.name === "politica" ? "tab active" : "tab"} onClick={() => go("/politica")}>
             Política e limites
@@ -101,6 +106,7 @@ export function App() {
           {route.name === "fila" && <FilaView me={me} onError={setError} />}
           {route.name === "caso" && <CasoView key={route.id} id={route.id} me={me} onError={setError} onMe={refreshMe} />}
           {route.name === "politica" && <PoliticaView me={me} onError={setError} />}
+          {route.name === "agente" && <AutonomoView onError={setError} />}
         </main>
       )}
     </div>

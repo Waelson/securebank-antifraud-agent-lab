@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -45,6 +46,45 @@ func (a *API) Register(mux *http.ServeMux, v *auth.Verifier) {
 	mux.Handle("POST /policy/{bundle}/proposals", manage(http.HandlerFunc(a.propose)))
 	mux.Handle("POST /policy/proposals/{id}/approve", manage(http.HandlerFunc(a.decide(true))))
 	mux.Handle("POST /policy/proposals/{id}/reject", manage(http.HandlerFunc(a.decide(false))))
+	// Fase 6: kill switch (gestor de risco ou supervisor, sem quatro olhos).
+	mux.Handle("POST /policy/{bundle}/kill-switch", v.Middleware("gestor_risco", "supervisor")(http.HandlerFunc(a.killSwitch)))
+}
+
+func (a *API) killSwitch(w http.ResponseWriter, r *http.Request) {
+	d := definitions[r.PathValue("bundle")]
+	if d == nil {
+		httpx.Error(w, http.StatusNotFound, "not_found", "bundle desconhecido")
+		return
+	}
+	var body struct {
+		Switch        string `json:"switch"`
+		Justification string `json:"justification"`
+	}
+	if !httpx.DecodeJSON(w, r, &body, 8<<10) {
+		return
+	}
+	off := d.Switches[body.Switch]
+	if off == nil {
+		names := make([]string, 0, len(d.Switches))
+		for n := range d.Switches {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		httpx.Error(w, http.StatusBadRequest, "invalid_request", "switch deve ser um de: "+strings.Join(names, ", "))
+		return
+	}
+	if len(strings.TrimSpace(body.Justification)) < 10 {
+		httpx.Error(w, http.StatusBadRequest, "invalid_request", "justificativa obrigatória (mínimo de 10 caracteres)")
+		return
+	}
+	c, _ := auth.FromContext(r.Context())
+	out, rev, err := a.Store.KillSwitch(r.Context(), d.Name, off, c.Username(), strings.TrimSpace(body.Justification), a.revisionFor)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	slog.Warn("kill switch acionado", "bundle", d.Name, "switch", body.Switch, "por", c.Username(), "revisao", rev)
+	httpx.JSON(w, http.StatusOK, map[string]any{"version": out, "revision": rev, "switch": body.Switch})
 }
 
 func writeErr(w http.ResponseWriter, err error) {
@@ -75,6 +115,29 @@ func (a *API) seed(ctx context.Context, d *Definition) error {
 	created, err := a.Store.Seed(ctx, d.Name, compact(raw), func(id int64) string { return Revision(d.Name, id, mods, compact(raw)) })
 	if created {
 		slog.Info("data.config inicial gravado", "bundle", d.Name)
+	}
+	if err != nil || created || d.Upgrade == nil {
+		return err
+	}
+	act, err := a.Store.Active(ctx, d.Name)
+	if err != nil {
+		return err
+	}
+	var cfg, defaults map[string]any
+	if err := json.Unmarshal(act.Data, &cfg); err != nil {
+		return err
+	}
+	_ = json.Unmarshal(raw, &defaults)
+	if !d.Upgrade(cfg, defaults) {
+		return nil
+	}
+	up, _ := json.Marshal(cfg)
+	if err := d.Check(ctx, mods, up); err != nil {
+		return fmt.Errorf("atualização do data.config de %s: %w", d.Name, err)
+	}
+	v, rev, err := a.Store.Upgrade(ctx, d.Name, compact(up), act.ConfigID, a.revisionFor)
+	if err == nil && v != nil {
+		slog.Info("data.config atualizado para a fase nova (lado seguro)", "bundle", d.Name, "config_id", v.ConfigID, "revisao", rev)
 	}
 	return err
 }
@@ -174,8 +237,13 @@ func (a *API) get(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	switches := make([]string, 0, len(d.Switches))
+	for n := range d.Switches {
+		switches = append(switches, n)
+	}
+	slices.Sort(switches)
 	httpx.JSON(w, http.StatusOK, map[string]any{"bundle": d.Name, "package": d.Package, "revision": b.revision,
-		"active": act, "versions": hist, "rego": mods})
+		"active": act, "versions": hist, "rego": mods, "switches": switches})
 }
 
 func (a *API) propose(w http.ResponseWriter, r *http.Request) {

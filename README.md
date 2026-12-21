@@ -7,7 +7,46 @@ agente investigador (RAG). PIX, SPI/BACEN e MED são simulados e todos os dados 
 Referências: documento de arquitetura e plano de implementação (oito fases). Este repositório
 implementa uma fase por PR.
 
-## Estado atual: fase 5 (agente investigador assistido)
+## Estado atual: fase 6 (agente autônomo e MED automático)
+
+O agente agora também trabalha sozinho: um worker consome `case.opened`, investiga o caso com
+o mesmo laço da fase 5 e, se recomenda fraude, propõe o MED. Quem decide é a política
+`med.autonomia`, na execução do MED, com fatos das fontes oficiais e limites configuráveis
+(valor por segmento, confiança composta, evidências mínimas, tipologias, limite diário). O
+worker e o MED automático começam desligados: ligar é `data.config` com quatro olhos, desligar
+é um kill switch na tela de política.
+
+```
+case.opened ─▶ worker (thread do agente, client agente-autonomo, só a rede agente)
+                │ kill switch do worker (mcp.ferramentas) · cota por hora · evento até 10 min
+                │ claim_investigation (case_id + versão: evento repetido não investiga 2x)
+                │ dossiê (MCP, allowlist, citações) ─▶ attach_agent_output
+                └ recomenda fraude? propose_med ─▶ mcp-med ─▶ execução do MED
+                                                     │ fatos: caso, sinais, dossiê (API de casos), core
+                                                     │ OPA med.autonomia (limites, confiança, kill switch)
+                                                     │ INCR no Redis (limite diário, atômico)
+                                                     └ SPI ─▶ med.requested ─▶ caso decidido pelo agente
+                                                        negado ─▶ caso na fila do analista, com o motivo
+retentativas ─▶ dlq.agente        OpenAI só pelo egress-proxy (CONNECT api.openai.com:443)
+```
+
+| Peça | O que tem |
+|---|---|
+| Worker (`securebank_agent/worker.py`) | consumidor Kafka (grupo `agente-worker`), status do kill switch com cache de 5 s e fail-closed, cota por hora, idade máxima do evento, reserva por `case_id` + versão, 2 min por investigação, três tentativas com backoff, `dlq.agente`, espera a liquidação no SPI antes de desistir da proposta, métricas em `GET /agent/worker` |
+| `mcp-med` | servidor MCP com uma ferramenta, `propose_med` (classe proposta), chamada só pelo código; repassa à execução do MED |
+| Execução do MED | `POST /med/agent-proposals` (só o client `mcp-med`) e `GET /med/agent-usage`; `med.autonomia` com o bundle `autonomia`; limite diário por `INCR`/`DECR` no Redis, fail-closed |
+| Políticas | `med.autonomia` (novo), kill switch do client em `mcp.ferramentas`, `contest_agent_med` em `analista.acoes`; `POST /policy/{bundle}/kill-switch` sem quatro olhos |
+| API de casos | `agent_investigations` (idempotência), `evidence` e `proposal` em `/facts`, consumo de `med.requested` do agente (caso decidido pelo agente ou negado com motivo), contestação, `GET /agent-metrics` |
+| Rede | container do agente só na rede `agente` (interna); `egress-proxy` em Go só para `api.openai.com:443`; `make check-fase6` roda `securebank-agent netcheck` de dentro dele |
+| UI (`ui/analise`) | selo "Executado pelo agente" com contestação, aviso de proposta negada com os motivos, visão "Agente autônomo" na fila, tela "Agente autônomo" (worker, limite diário, MEDs executados, negados, contestados e os motivos), política com as três abas e os kill switches |
+
+Lacunas conhecidas desta fase: sem chave da OpenAI o dossiê vem do modelo roteirizado, então
+os limites de confiança foram ajustados com ele e precisam ser revistos com um LLM real; a
+evidência conta sinais, sem peso por sinal; o limite diário é global (não por segmento); o
+smoke recebe uma cópia do segredo do `agente-autonomo` para o teste das 21 propostas
+simultâneas (só no laboratório).
+
+### Fase 5: agente investigador assistido
 
 O analista pede, na tela do caso, um dossiê ou uma resposta no chat. O agente age em nome dele
 (token exchange): só lê, só vê o que o analista veria, só cita o que as ferramentas devolveram
@@ -137,7 +176,8 @@ Pré-requisitos: Docker Desktop com pelo menos 4 GB. Tudo no ar ocupa perto de 3
 fase 2 soma uns 410 MB (MLflow ~220 MB, inferência ~120 MB, feature store ~70 MB), a fase 3
 uns 60 MB (casos, execução do MED, políticas e BFF da análise), e o job de treino usa uns
 400 MB enquanto roda e sai. A fase 5 acrescenta ~1,3 GB do Langfuse (web ~750 MB, worker
-~350 MB, ClickHouse ~180 MB) e ~200 MB do agente, dos MCP e do pseudonimizador. O Jaeger guarda no máximo 3 mil traces em memória.
+~350 MB, ClickHouse ~180 MB) e ~200 MB do agente, dos MCP e do pseudonimizador. A fase 6 soma
+uns 60 MB (mcp-med, egress-proxy e o worker dentro do agente). O Jaeger guarda no máximo 3 mil traces em memória.
 `make`, e Go 1.27+, `uv` e `pnpm` só para rodar os testes fora dos containers.
 
 ```sh
@@ -153,6 +193,7 @@ make check-fase3          # casos, MED pelo N2, negação do N1, auditoria, data
 make rag-seed             # conteúdo inicial do RAG (knowledge/) pela pipeline do curador
 make check-fase4          # RAG: só aprovado na busca, vigência, injection, RLS entre tenants, relevância mínima
 make check-fase5          # agente: dossiê por token exchange, citações válidas, isolamento, Langfuse sem PII, trace_id
+make check-fase6          # agente autônomo: MED automático nos limites, limite diário, kill switches, rede isolada
 make agent-eval           # avaliação do agente (~40 casos reais + chat + red team), experimento no Langfuse
 make ml-labels            # case.decided + cenário -> /data/dataset-live.jsonl.gz
 make ml-train-live        # challenger treinado com o dataset rotulado ao vivo
@@ -243,6 +284,18 @@ também servem para testar a UI sem cadastrar TOTP. A fase 4 acrescenta, com o m
 `lab.contribuidor.pld` e `lab.curador.pld` (tenant `pld`), usados por `make check-fase4` e
 `make rag-seed`.
 
+## Critério de pronto da fase 6
+
+| Critério | Como conferir |
+|---|---|
+| Conta laranja dentro dos limites termina com MED automático, sem ação humana, tudo auditado | `make check-fase6` (caso decidido pelo `agente-autonomo`, `med.requested` com `proposer=agent` e a confiança composta, `case.decided` com ator agente, nenhum ator humano na trilha); UI, selo no caso |
+| Caso acima do limite de valor vai para a fila do analista com o motivo | `make check-fase6` (limite de R$ 10: `agent_med_status=denied`, "valor acima do limite do agente", caso aberto); UI, aviso no caso |
+| 21 propostas elegíveis ao mesmo tempo: no máximo 20 MEDs automáticos | `make check-fase6` (20 executados, 1 negado pelo limite diário); `go test ./services/med/` com `REDIS_TEST_ADDR` |
+| O kill switch do MED bloqueia execuções novas em segundos | `make check-fase6` (a execução do MED usa a revisão nova em ~1 s e nega a proposta seguinte); `opa test policies` |
+| O kill switch do worker para a investigação | `make check-fase6` (case.opened recebidos, nenhum investigado); `uv run pytest python/securebank-agent` |
+| Evento duplicado não gera duas investigações | `make check-fase6` (o mesmo case.opened publicado de novo: um dossiê só); testes do worker |
+| Do container do worker não se alcança o PostgreSQL nem outro host da internet | `make check-fase6` (`securebank-agent netcheck`: Postgres e Redis sem DNS, internet sem rota, proxy nega github.com e libera api.openai.com) |
+
 ## Critério de pronto da fase 5
 
 | Critério | Como conferir |
@@ -320,7 +373,8 @@ services/bff/          BFF genérico (OIDC + PKCE, step-up de MFA, várias APIs)
 services/cases/        API de casos (fila, decisão, MED pelo analista)
 services/med/          execução do MED (credencial do SPI, OPA)
 services/policy/       servidor de bundles OPA e data.config com quatro olhos
-services/mcp/          servidores MCP do agente (mcp-casos, mcp-clientes, mcp-conhecimento)
+services/mcp/          servidores MCP do agente (mcp-casos, mcp-clientes, mcp-conhecimento, mcp-med)
+services/egress/       proxy de saída da rede do agente (só api.openai.com)
 services/pseudo/       pseudonimizador (tokens CLI_/CHV_/DSP_ para o agente)
 services/rag/          plataforma de conhecimento: ingestão com curadoria, RLS por tenant e busca
 services/tools/        contracts-init, realm-sync e smoke (também o rag-seed)
@@ -330,10 +384,10 @@ ui/conhecimento/       UI React/TypeScript da plataforma de conhecimento (RAG)
 knowledge/             conteúdo inicial do RAG (make rag-seed)
 python/                pacotes Python (uv workspace); securebank-ml = features, treino, inferência;
                        securebank-rag = extração, chunks e embeddings do RAG;
-                       securebank-agent = agente investigador (dossiê, chat, avaliação)
+                       securebank-agent = agente investigador (dossiê, chat, avaliação, worker autônomo)
 deploy/langfuse/       ClickHouse com pouca memória e S3 (SeaweedFS) do Langfuse
 deploy/mlflow/         imagem do MLflow (servidor num processo só)
-policies/              políticas Rego (analista.acoes, mcp.ferramentas) e o data.config inicial
+policies/              políticas Rego (analista.acoes, mcp.ferramentas, med.autonomia) e o data.config inicial
 docs/adr/              decisões
 ```
 

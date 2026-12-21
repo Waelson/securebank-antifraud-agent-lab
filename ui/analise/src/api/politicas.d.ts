@@ -54,6 +54,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/policy/{bundle}/kill-switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Desliga na hora (sem quatro olhos) uma autonomia do bundle (gestor de risco ou supervisor)
+         * @description Fase 6. Grava uma versão ativa (kind=kill_switch) com o switch desligado: med_automatico
+         *     (autonomia), worker e ferramentas (mcp), med_analista (analista). Religar é uma proposta
+         *     normal, com quatro olhos. Propostas pendentes ficam velhas e precisam ser refeitas.
+         */
+        post: operations["killSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/policy/proposals/{id}/approve": {
         parameters: {
             query?: never;
@@ -108,6 +130,8 @@ export interface components {
             created_at?: string;
             /** Format: date-time */
             decided_at?: string | null;
+            /** @enum {string} */
+            kind?: "change" | "kill_switch";
         };
     };
     responses: {
@@ -126,7 +150,7 @@ export interface components {
         };
     };
     parameters: {
-        Bundle: "analista";
+        Bundle: "analista" | "mcp" | "autonomia";
         ProposalID: number;
     };
     requestBodies: {
@@ -207,6 +231,8 @@ export interface operations {
                         rego?: {
                             [key: string]: string;
                         };
+                        /** @description Kill switches do bundle */
+                        switches?: string[];
                     };
                 };
             };
@@ -242,6 +268,45 @@ export interface operations {
                 };
             };
             /** @description data.config inválido para a política */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    killSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bundle: components["parameters"]["Bundle"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @example med_automatico
+                     * @example worker
+                     */
+                    switch: string;
+                    justification: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["Decided"];
+            /** @description Papel insuficiente */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Switch desconhecido ou justificativa curta */
             422: {
                 headers: {
                     [name: string]: unknown;

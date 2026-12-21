@@ -5,6 +5,9 @@
 //	               e expõe a fila, a tela do caso e as ações do analista. Toda ação passa
 //	               pelo OPA embutido (pacote analista.acoes, bundle do bundle-server).
 //	               Fase 5: contexto do caso para os servidores MCP e saídas do agente.
+//	               Fase 6: investigação do worker (idempotência), sinais oficiais para a
+//	               política med.autonomia, resultado do MED do agente (med.requested) e
+//	               contestação pelo analista.
 package main
 
 import (
@@ -31,7 +34,7 @@ import (
 
 const (
 	serviceName = "casos"
-	version     = "0.5.0"
+	version     = "0.6.0"
 )
 
 //go:embed migrations/*.sql
@@ -106,7 +109,7 @@ func serve(ctx context.Context) error {
 	defer producer.Close()
 	consumer, err := kafkax.NewConsumer(kafkax.ConsumerConfig{
 		Brokers: brokers, Group: config.String("KAFKA_GROUP", "casos"),
-		Topics:       []string{"pix.transfer.requested", "pix.transfer.decided"},
+		Topics:       []string{"pix.transfer.requested", "pix.transfer.decided", "med.requested"},
 		ResetToStart: true,
 	})
 	if err != nil {
@@ -134,7 +137,7 @@ func serve(ctx context.Context) error {
 		AuditURL:       config.String("AUDIT_URL", "http://audit:8080"),
 		HTTP:           otelx.HTTPClient(15 * time.Second),
 		FactsClients:   config.List("FACTS_CLIENTS", []string{"servico-med"}),
-		ContextClients: config.List("CONTEXT_CLIENTS", []string{"mcp-casos", "mcp-clientes"}),
+		ContextClients: config.List("CONTEXT_CLIENTS", []string{"mcp-casos", "mcp-clientes", "mcp-med"}),
 		OutputClients:  config.List("OUTPUT_CLIENTS", []string{"mcp-casos"}),
 		PseudoURL:      config.String("PSEUDO_URL", "http://pseudonimizador:8080"),
 		SvcHTTP:        svcHTTP,

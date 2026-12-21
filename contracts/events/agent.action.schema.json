@@ -26,7 +26,7 @@
             "case_number": { "type": ["string", "null"], "pattern": "^FR-[0-9]{6,}$" },
             "actor_client": {
               "type": "string",
-              "description": "azp do token: agente-assistente (em nome do analista) ou agente-investigador."
+              "description": "azp do token: agente-assistente (em nome do analista), agente-investigador (avaliação) ou agente-autonomo (worker por evento, fase 6)."
             },
             "on_behalf_of": {
               "type": ["string", "null"],

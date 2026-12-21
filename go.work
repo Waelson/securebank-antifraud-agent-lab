@@ -6,6 +6,7 @@ use (
 	./services/bff
 	./services/cases
 	./services/core
+	./services/egress
 	./services/fraud
 	./services/mcp
 	./services/med

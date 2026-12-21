@@ -10,6 +10,7 @@ import {
   stepUpURL,
   typologyLabel,
   type AuditRecord,
+  type AutonomyInfo,
   type CaseDetail,
   type Me,
   type PolicyDecision,
@@ -70,6 +71,8 @@ export function CasoView({ id, me, onError, onMe }: Props) {
           </button>
         </div>
       </div>
+
+      <SeloAgente detail={d} onDone={load} onError={onError} />
 
       {tab === "auditoria" ? (
         <Auditoria id={id} detail={d} onError={onError} />
@@ -215,6 +218,108 @@ export function CasoView({ id, me, onError, onMe }: Props) {
 
           <Acoes detail={d} me={me} onDone={load} onError={onError} onMe={onMe} />
         </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- agente autônomo (fase 6)
+
+const sinalLabel: Record<string, string> = {
+  chave_recente: "chave de destino recente",
+  muitos_pagadores: "muitos pagadores distintos em 24 h",
+  chave_marcada_dict: "chave marcada no DICT",
+  recebedor_com_fraude: "recebedor com fraude confirmada",
+  recebedor_novo_para_o_cliente: "recebedor novo para o cliente",
+  aparelho_novo: "aparelho novo",
+  aparelho_compartilhado: "aparelho compartilhado",
+  valor_atipico: "valor atípico para o cliente",
+};
+
+function SeloAgente({ detail, onDone, onError }: { detail: CaseDetail; onDone: () => void; onError: (e: string) => void }) {
+  const c = detail.case;
+  const [just, setJust] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [deny, setDeny] = useState<string[]>([]);
+  if (!c.decided_by_agent && !c.agent_med_status) return null;
+  const info = (c.agent_med_info ?? {}) as AutonomyInfo;
+  const pct = (v?: number) => (v == null ? "–" : `${Math.round(v * 100)}%`);
+  const resumo = (
+    <p className="muted small">
+      Confiança composta {pct(info.confianca_composta)} (agente {pct(info.confianca_agente)}, evidências oficiais{" "}
+      {pct(info.evidencia)}) · sinais: {(info.sinais ?? []).map((x) => sinalLabel[x] ?? x).join(", ") || "nenhum"}
+      {info.limite_valor_centavos != null && <> · limite do agente no segmento {brl(info.limite_valor_centavos)}</>}
+      {info.limite_diario != null && (
+        <>
+          {" "}
+          · limite diário {info.uso_diario ?? "?"}/{info.limite_diario}
+        </>
+      )}
+    </p>
+  );
+
+  if (!c.decided_by_agent) {
+    return (
+      <div className="agent-seal denied">
+        <h4>O agente propôs o MED e a política negou: o caso fica com o analista</h4>
+        <ul>
+          {(c.agent_med_reasons ?? []).map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
+        {resumo}
+      </div>
+    );
+  }
+
+  const pol = (detail.actions as Record<string, PolicyDecision>).contest_agent_med;
+  const contest = async () => {
+    setBusy(true);
+    setDeny([]);
+    try {
+      await api.contest(c.case_id, just);
+      setJust("");
+      onDone();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 403) setDeny(e.deny);
+      else onError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="agent-seal">
+      <h4>
+        Executado pelo agente <span className="tag agent">MED {c.med_protocol ?? ""}</span>
+      </h4>
+      <p>
+        O agente autônomo investigou, a política <code>med.autonomia</code> permitiu (revisão{" "}
+        <code>{c.policy_revision ?? "–"}</code>) e o MED foi pedido sem ação humana. Decidido em {dt(c.decided_at)}.
+      </p>
+      {resumo}
+      {c.agent_contested_by ? (
+        <p>
+          <b className="warn">Contestado</b> por {c.agent_contested_by} em {dt(c.agent_contested_at)}: {c.agent_contest_reason}
+        </p>
+      ) : (
+        <div className="toolbar">
+          <input
+            value={just}
+            onChange={(e) => setJust(e.target.value)}
+            placeholder="Por que o MED do agente está errado (vai para a auditoria e para as métricas)"
+            style={{ flex: 1 }}
+          />
+          <button className="danger" disabled={busy} onClick={contest} title={pol?.allow ? "" : (pol?.deny ?? []).join("; ")}>
+            {busy ? "Enviando…" : "Contestar o MED do agente"}
+          </button>
+        </div>
+      )}
+      {deny.length > 0 && (
+        <ul className="deny">
+          {deny.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
       )}
     </div>
   );

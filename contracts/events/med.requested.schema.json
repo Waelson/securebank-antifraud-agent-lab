@@ -175,6 +175,56 @@
                   "description": "Segundos desde o último login com MFA (auth_time do token)."
                 }
               }
+            },
+            "output_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid",
+              "description": "Fase 6: dossiê do agente (agent_outputs) que sustentou a proposta; null quando o analista pediu."
+            },
+            "autonomy": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Fase 6, proposta do agente: o objeto info de med.autonomia (confiança composta, confiança do agente, evidência, sinais oficiais, limites do segmento e uso do limite diário).",
+              "properties": {
+                "confianca_composta": {
+                  "type": "number"
+                },
+                "confianca_agente": {
+                  "type": "number"
+                },
+                "evidencia": {
+                  "type": "number"
+                },
+                "sinais": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "limite_valor_centavos": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "limite_diario": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "uso_diario": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              }
             }
           }
         }

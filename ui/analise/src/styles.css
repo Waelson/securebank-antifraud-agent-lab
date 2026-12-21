@@ -177,3 +177,15 @@ ul.deny { margin: 0; padding-left: 16px; color: var(--muted); font-size: 12px; }
 .case-grid code { word-break: break-all; }
 .grid.politica { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 @media (max-width: 1000px) { .grid.politica { grid-template-columns: 1fr; } }
+
+/* fase 6: agente autônomo */
+.tag.agent { color: var(--accent); }
+.tag.warn { color: var(--warn); }
+.agent-seal { border: 2px solid var(--accent); border-radius: 8px; padding: 10px 12px; margin: 8px 0 12px; }
+.agent-seal h4 { margin: 0 0 6px; }
+.agent-seal.denied { border-color: var(--warn); }
+.agent-seal ul { margin: 4px 0 6px 18px; padding: 0; }
+.switches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.metric { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.metric b { display: block; font-size: 22px; }

@@ -88,6 +88,12 @@ func (p *Projector) Handle(ctx context.Context, m kafkax.Message) error {
 			return fmt.Errorf("%w: %v", kafkax.ErrInvalid, err)
 		}
 		return p.decided(ctx, d, m.Envelope)
+	case "med.requested": // fase 6: resultado da proposta de MED do agente
+		var d medRequestedData
+		if err := json.Unmarshal(m.Envelope.Data, &d); err != nil {
+			return fmt.Errorf("%w: %v", kafkax.ErrInvalid, err)
+		}
+		return p.agentMED(ctx, d, m.Envelope)
 	}
 	return nil
 }

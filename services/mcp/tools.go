@@ -20,6 +20,8 @@ type toolSpec struct {
 
 func noEntities(map[string]any) []string { return []string{} }
 
+const uuidPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
+
 func ptr[T any](v T) *T { return &v }
 
 // object monta um schema de objeto sem campos extras.
@@ -63,9 +65,15 @@ func toolsFor(server string) []toolSpec {
 		return clientesTools
 	case "mcp-conhecimento":
 		return conhecimentoTools
+	case "mcp-med":
+		return medTools
 	}
 	return nil
 }
+
+// Ferramentas que só o código do agente chama, depois das validações: nunca entram na lista
+// entregue ao LLM (o agente filtra pelo nome; a política mcp.ferramentas filtra por client).
+var CodeOnlyTools = []string{"attach_agent_output", "claim_investigation", "propose_med"}
 
 // ---------------------------------------------------------------- mcp-casos
 
@@ -198,6 +206,72 @@ var casosTools = []toolSpec{
 			var out map[string]any
 			_ = json.Unmarshal(res, &out)
 			return out, nil
+		},
+	},
+}
+
+var claimTool = toolSpec{
+	def: &mcp.Tool{Name: "claim_investigation", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: true, OpenWorldHint: ptr(false)},
+		Description: "Reserva a investigação autônoma do caso para esta versão do agente (idempotência do worker por evento). " +
+			"Devolve claimed=false se o caso já foi investigado ou está em investigação. Chamada pelo código do worker, nunca pelo LLM.",
+		InputSchema: object(nil)},
+	entities: noEntities,
+	run: func(ctx context.Context, s *Server, sess *session, _ *CaseContext, _ *View, _ map[string]any) (map[string]any, error) {
+		raw, _ := json.Marshal(map[string]any{"agent_version": sess.agentVersion, "actor_client": sess.claims.AuthorizedParty})
+		res, err := s.Cases.Claim(ctx, sess.caseID, raw)
+		if err != nil {
+			return nil, fmt.Errorf("API de casos recusou a reserva: %w", err)
+		}
+		var out map[string]any
+		_ = json.Unmarshal(res, &out)
+		return out, nil
+	},
+}
+
+func init() { casosTools = append(casosTools, claimTool) }
+
+// ---------------------------------------------------------------- mcp-med
+
+var medTools = []toolSpec{
+	{
+		def: &mcp.Tool{Name: "propose_med", Title: "Propor MED (classe: proposta)",
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: ptr(true), IdempotentHint: true, OpenWorldHint: ptr(false)},
+			Description: "Classe proposta: propõe o MED do caso investigado com base no dossiê já anexado (output_id). " +
+				"Quem decide é o serviço de execução do MED, pela política med.autonomia, com os fatos das fontes oficiais; " +
+				"a resposta diz se o MED foi executado ou negado, e por quê. Chamada pelo código do worker, nunca pelo LLM.",
+			InputSchema: object(map[string]*jsonschema.Schema{
+				"output_id":     {Type: "string", Pattern: uuidPattern, Description: "dossiê anexado ao caso nesta investigação"},
+				"justificativa": {Type: "string", MinLength: ptr(10), MaxLength: ptr(1000), Description: "resumo do dossiê, sem dados pessoais"},
+			}, "output_id", "justificativa")},
+		entities: noEntities,
+		run: func(ctx context.Context, s *Server, sess *session, _ *CaseContext, _ *View, args map[string]any) (map[string]any, error) {
+			if s.MED == nil {
+				return nil, errors.New("serviço de execução do MED não configurado")
+			}
+			raw, _ := json.Marshal(map[string]any{"case_id": sess.caseID, "output_id": args["output_id"],
+				"justification": args["justificativa"], "actor": map[string]any{"client": sess.claims.AuthorizedParty,
+					"actor_type": sess.claims.ActorType, "agent_version": sess.agentVersion, "prompt_version": sess.promptVersion}})
+			res, err := s.MED.Propose(ctx, raw)
+			if err != nil {
+				return nil, fmt.Errorf("serviço do MED: %w", err)
+			}
+			var r struct {
+				Status   string         `json:"status"`
+				Protocol *string        `json:"protocol"`
+				Deny     []string       `json:"deny"`
+				Revision string         `json:"policy_revision"`
+				Error    *string        `json:"error"`
+				Replayed bool           `json:"replayed"`
+				Autonomy map[string]any `json:"autonomy"`
+			}
+			if err := json.Unmarshal(res, &r); err != nil {
+				return nil, err
+			}
+			if r.Deny == nil {
+				r.Deny = []string{}
+			}
+			return map[string]any{"status": r.Status, "protocolo": r.Protocol, "motivos": r.Deny, "erro": r.Error,
+				"revisao_politica": r.Revision, "repetido": r.Replayed, "autonomia": r.Autonomy}, nil
 		},
 	},
 }
