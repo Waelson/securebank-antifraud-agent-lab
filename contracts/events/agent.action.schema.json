@@ -39,7 +39,7 @@
               "additionalProperties": false,
               "required": ["server", "name"],
               "properties": {
-                "server": { "type": "string", "enum": ["mcp-casos", "mcp-clientes", "mcp-conhecimento"] },
+                "server": { "type": "string", "enum": ["mcp-casos", "mcp-clientes", "mcp-conhecimento", "mcp-med"] },
                 "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{2,63}$" },
                 "arguments_sha256": {
                   "type": "string",
