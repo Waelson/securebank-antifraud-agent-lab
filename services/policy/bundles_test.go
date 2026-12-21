@@ -59,3 +59,30 @@ func TestValidateAnalista(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPDefaults(t *testing.T) {
+	d := definitions["mcp"]
+	mods, err := d.Sources("../../policies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := readFile("../../policies", d.Defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Check(context.Background(), mods, raw); err != nil {
+		t.Fatalf("config inicial do mcp deveria ser válida: %v", err)
+	}
+	bad := map[string]string{
+		"sem kill switch":    `{"tenant":"antifraude","papeis_analista":["analista_n2"],"clientes":{}}`,
+		"servidor errado":    `{"ferramentas_habilitadas":true,"tenant":"antifraude","papeis_analista":["analista_n2"],"clientes":{"x":{"modo":"proprio","ferramentas":["mcp-med/propose_med"]}}}`,
+		"modo desconhecido":  `{"ferramentas_habilitadas":true,"tenant":"antifraude","papeis_analista":["analista_n2"],"clientes":{"x":{"modo":"autonomo","ferramentas":[]}}}`,
+		"campo desconhecido": `{"ferramentas_habilitadas":true,"tenant":"antifraude","papeis_analista":["a"],"clientes":{},"med":true}`,
+		"sem papel analista": `{"ferramentas_habilitadas":true,"tenant":"antifraude","papeis_analista":[],"clientes":{}}`,
+	}
+	for name, cfg := range bad {
+		if err := d.Validate([]byte(cfg)); err == nil {
+			t.Errorf("%s: deveria ser inválida", name)
+		}
+	}
+}

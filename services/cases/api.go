@@ -39,6 +39,11 @@ type API struct {
 	Now      func() time.Time
 	// Clients de serviço que podem ler os fatos de um caso (execução do MED).
 	FactsClients []string
+	// Fase 5: servidores MCP que leem o contexto e o que anexa as saídas do agente.
+	ContextClients []string
+	OutputClients  []string
+	PseudoURL      string       // pseudonimizador (legenda dos tokens na tela do caso)
+	SvcHTTP        *http.Client // token de serviço do client casos
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -57,6 +62,7 @@ func (a *API) Register(mux *http.ServeMux, v *auth.Verifier) {
 	mux.Handle("POST /cases/{id}/med", act(a.withCase(a.requestMED)))
 	// Fatos do caso para o serviço de execução do MED (token de serviço).
 	mux.Handle("GET /cases/{id}/facts", v.Middleware()(a.withCase(a.facts)))
+	a.registerAgent(mux, v)
 }
 
 func (a *API) withCase(h func(w http.ResponseWriter, r *http.Request, id string)) http.Handler {

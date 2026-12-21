@@ -27,6 +27,8 @@ COPY services/cases/go.mod services/cases/go.sum services/cases/
 COPY services/med/go.mod services/med/go.sum services/med/
 COPY services/policy/go.mod services/policy/go.sum services/policy/
 COPY services/rag/go.mod services/rag/go.sum services/rag/
+COPY services/pseudo/go.mod services/pseudo/go.sum services/pseudo/
+COPY services/mcp/go.mod services/mcp/go.sum services/mcp/
 RUN --mount=type=cache,target=/go/pkg/mod go mod download all
 COPY contracts/ contracts/
 COPY services/ services/

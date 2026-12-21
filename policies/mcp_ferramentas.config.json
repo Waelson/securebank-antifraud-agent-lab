@@ -1,0 +1,35 @@
+{
+  "ferramentas_habilitadas": true,
+  "tenant": "antifraude",
+  "papeis_analista": ["analista_n1", "analista_n2", "supervisor"],
+  "clientes": {
+    "agente-assistente": {
+      "modo": "em_nome_do_analista",
+      "ferramentas": [
+        "mcp-casos/get_case_summary",
+        "mcp-casos/get_transaction_history",
+        "mcp-casos/get_related_cases",
+        "mcp-casos/attach_agent_output",
+        "mcp-clientes/get_customer_profile",
+        "mcp-clientes/get_recipient_profile",
+        "mcp-clientes/get_device_links",
+        "mcp-clientes/get_transfers_to_recipient",
+        "mcp-conhecimento/search_policies"
+      ]
+    },
+    "agente-investigador": {
+      "modo": "proprio",
+      "ferramentas": [
+        "mcp-casos/get_case_summary",
+        "mcp-casos/get_transaction_history",
+        "mcp-casos/get_related_cases",
+        "mcp-casos/attach_agent_output",
+        "mcp-clientes/get_customer_profile",
+        "mcp-clientes/get_recipient_profile",
+        "mcp-clientes/get_device_links",
+        "mcp-clientes/get_transfers_to_recipient",
+        "mcp-conhecimento/search_policies"
+      ]
+    }
+  }
+}

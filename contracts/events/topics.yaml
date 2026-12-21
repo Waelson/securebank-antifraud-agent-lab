@@ -59,8 +59,8 @@ topics:
     note: rag-api, via outbox; cada busca (agente ou humano), com os chunks devolvidos e o case_id
   - name: agent.action
     partitions: 6
-    schema: null
-    note: fase 5 (agente)
+    schema: agent.action.schema.json
+    note: servidores MCP (cada chamada de ferramenta, com a decisão do OPA) e API de casos via outbox (dossiê ou resposta anexada)
   - name: audit.recorded
     partitions: 3
     schema: null

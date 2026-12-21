@@ -35,3 +35,25 @@ Valem para todas: só `actor_type` humano, segmento do caso entre os permitidos 
 sem conflito de interesse (`data.config.vinculos`), e caso escalado só com o supervisor.
 "Responsável" quer dizer que o caso está atribuído a quem age; o supervisor atua em qualquer
 caso.
+
+## mcp.ferramentas
+
+Avaliada pelos servidores MCP (`mcp-casos`, `mcp-clientes`, `mcp-conhecimento`) a cada
+`tools/call`, com o bundle `mcp`. `mcp_ferramentas.config.json` é a carga inicial do
+`data.config`.
+
+Input: `server`, `tool`, `actor` (`client`, `actor_type`, `subject`, `username`, `roles`,
+`segments`, `tenant`, do token), `case` (status e segmento do caso preso na URL da sessão),
+`entities` (tokens citados nos argumentos) e `case_entities` (tokens que pertencem ao caso).
+
+| Regra | Nega quando |
+|---|---|
+| kill switch | `ferramentas_habilitadas` é falso |
+| só agente | `actor_type` diferente de `agent` |
+| allowlist | o client não está em `clientes` ou a ferramenta não está na lista dele |
+| em nome do analista (`agente-assistente`) | o token não tem um usuário humano, o analista não tem papel de leitura de casos (`papeis_analista`) ou o segmento do caso não está entre os dele |
+| caso preso | um argumento cita uma entidade que não é do caso da sessão |
+| tenant | em `mcp-conhecimento`, o tenant do token é diferente de `config.tenant` |
+
+No modo `proprio` (`agente-investigador`, fase 6) só valem o kill switch, o `actor_type`, a
+allowlist, o caso preso e o tenant.

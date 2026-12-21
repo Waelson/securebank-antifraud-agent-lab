@@ -155,6 +155,63 @@ paths:
                 properties:
                   case: { $ref: "#/components/schemas/Case" }
                   facts: { type: object, additionalProperties: true }
+  /cases/{case_id}/context:
+    get:
+      operationId: getCaseContext
+      summary: Contexto bruto do caso para os servidores MCP (só mcp-casos, mcp-clientes, mcp-conhecimento)
+      description: |
+        Fase 5. Identificadores reais (cliente, chave, aparelho, transferências): o servidor MCP
+        pseudonimiza tudo antes de entregar ao agente. Nenhum humano nem o agente chamam esta rota.
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      responses:
+        "200":
+          description: Caso, transferência, cliente, recebedor, linha do tempo, casos parecidos e vínculos
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "403": { description: Client fora de CONTEXT_CLIENTS }
+  /cases/{case_id}/agent-outputs:
+    post:
+      operationId: attachAgentOutput
+      summary: Anexa ao caso uma saída do agente já validada (só mcp-casos)
+      description: |
+        Chamada pelo mcp-casos (ferramenta attach_agent_output, que o LLM não recebe). Grava em
+        agent_outputs, na linha do tempo do caso (agent_output) e publica agent.action
+        (output_attached) com o trace_id da transação.
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentOutputIn" }
+      responses:
+        "201":
+          description: Saída anexada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  output_id: { type: string, format: uuid }
+                  created_at: { type: string, format: date-time }
+        "400": { description: Saída fora do formato }
+  /cases/{case_id}/agent:
+    get:
+      operationId: getCaseAgentOutputs
+      summary: Saídas do agente para a tela do caso (analistas)
+      description: Últimas 30 saídas (dossiês e chat) e a legenda dos pseudônimos no formato que a tela já mostra.
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      responses:
+        "200":
+          description: Saídas e legenda
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outputs, legend]
+                properties:
+                  outputs: { type: array, items: { $ref: "#/components/schemas/AgentOutput" } }
+                  legend: { type: object, additionalProperties: { type: string } }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -365,6 +422,45 @@ components:
         policy_revision: { type: string }
         error: { type: [string, "null"] }
         replayed: { type: boolean }
+    AgentOutputIn:
+      type: object
+      required: [kind, status, content, tool_calls, citations_total, citations_invalid, agent_version, actor_client]
+      properties:
+        kind: { type: string, enum: [dossier, chat] }
+        status: { type: string, enum: [complete, incomplete] }
+        question: { type: [string, "null"] }
+        content: { type: object, additionalProperties: true }
+        tool_calls: { type: array, items: { type: object, additionalProperties: true } }
+        citations_total: { type: integer }
+        citations_invalid: { type: integer }
+        recommendation: { type: [string, "null"], enum: [provavel_fraude, provavel_legitimo, inconclusivo, null] }
+        confidence: { type: [number, "null"] }
+        model: { type: [string, "null"] }
+        agent_version: { type: string, description: Carimbado pelo mcp-casos a partir do cabeçalho X-Agent-Version }
+        prompt_version: { type: [string, "null"] }
+        actor_client: { type: string, description: azp do token do agente (carimbado pelo mcp-casos) }
+        on_behalf_of: { type: [string, "null"], description: Analista do token trocado (carimbado pelo mcp-casos) }
+    AgentOutput:
+      type: object
+      required: [output_id, kind, status, content, tool_calls, citations_total, citations_invalid, agent_version, actor_client, created_at]
+      properties:
+        output_id: { type: string, format: uuid }
+        kind: { type: string, enum: [dossier, chat] }
+        status: { type: string, enum: [complete, incomplete] }
+        question: { type: [string, "null"] }
+        content: { type: object, additionalProperties: true }
+        tool_calls: { type: array, items: { type: object, additionalProperties: true } }
+        citations_total: { type: integer }
+        citations_invalid: { type: integer }
+        recommendation: { type: [string, "null"] }
+        confidence: { type: [number, "null"] }
+        agent_version: { type: string }
+        prompt_version: { type: [string, "null"] }
+        model: { type: [string, "null"] }
+        actor_client: { type: string }
+        on_behalf_of: { type: [string, "null"] }
+        trace_id: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
     AuditRecord:
       type: object
       properties:

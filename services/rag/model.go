@@ -57,7 +57,7 @@ func maxClassification(c *auth.Claims) string {
 	switch {
 	case c.HasRole(roleCurator):
 		return "restrito"
-	case c.ActorType == "agent":
+	case c.ActorType == "agent", c.ActorType == "service" && slices.Contains(searchClients, c.AuthorizedParty):
 		return "confidencial"
 	case slices.ContainsFunc([]string{"analista_n1", "analista_n2", "supervisor", "gestor_risco"}, c.HasRole):
 		return "confidencial"
@@ -68,8 +68,9 @@ func maxClassification(c *auth.Claims) string {
 }
 
 // Clients de serviço que podem buscar (o agente, fase 5). O tenant vem de um mapper fixo
-// do client no Keycloak.
-var searchClients = []string{"agente-investigador", "agente-assistente"}
+// do client no Keycloak. Na fase 5 o agente busca pelo servidor mcp-conhecimento, que
+// chama a rag-api com a própria identidade (não repassa o token do agente).
+var searchClients = []string{"agente-investigador", "agente-assistente", "mcp-conhecimento"}
 
 func canSearch(c *auth.Claims) bool {
 	if c.ActorType == "agent" || c.ActorType == "service" {

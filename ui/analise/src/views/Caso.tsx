@@ -16,6 +16,7 @@ import {
   type Typology,
 } from "../api/client";
 import { go } from "../App";
+import { Agente } from "./Agente";
 import { Grafo } from "./Grafo";
 
 type Props = { id: string; me: Me; onError: (e: string) => void; onMe: () => void };
@@ -209,17 +210,8 @@ export function CasoView({ id, me, onError, onMe }: Props) {
             )}
           </section>
 
-          {/* Coluna 3: agente (fase 5) */}
-          <section className="card agent">
-            <h3>Agente investigador</h3>
-            <div className="placeholder">
-              <p>O agente investigador entra na fase 5.</p>
-              <p className="muted">
-                Aqui vão aparecer o resumo da investigação, as políticas consultadas no RAG, os casos precedentes e a recomendação,
-                com o selo “executado pelo agente” quando ele agir sozinho.
-              </p>
-            </div>
-          </section>
+          {/* Coluna 3: agente assistido (fase 5) */}
+          <Agente id={id} onError={onError} />
 
           <Acoes detail={d} me={me} onDone={load} onError={onError} onMe={onMe} />
         </div>

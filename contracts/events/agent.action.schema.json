@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://securebank.local/contracts/events/agent.action.schema.json",
+  "title": "AgentAction",
+  "description": "Ação do agente investigador (fase 5: só leitura). tool_called e tool_denied saem dos servidores MCP a cada chamada de ferramenta, com a decisão do OPA (mcp.ferramentas); output_attached sai da API de casos (outbox) quando um dossiê ou uma resposta do chat é anexada ao caso. O trace_id do envelope é o da transação do caso: liga o Jaeger, o Langfuse e a auditoria.",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event_type": {
+          "const": "agent.action"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "case_id", "actor_client", "agent_version"],
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": ["tool_called", "tool_denied", "output_attached"]
+            },
+            "case_id": { "type": "string", "format": "uuid" },
+            "case_number": { "type": ["string", "null"], "pattern": "^FR-[0-9]{6,}$" },
+            "actor_client": {
+              "type": "string",
+              "description": "azp do token: agente-assistente (em nome do analista) ou agente-investigador."
+            },
+            "on_behalf_of": {
+              "type": ["string", "null"],
+              "description": "Analista em nome de quem o agente agiu (token exchange), ou null."
+            },
+            "agent_version": { "type": "string", "minLength": 1 },
+            "prompt_version": { "type": ["string", "null"] },
+            "tool": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["server", "name"],
+              "properties": {
+                "server": { "type": "string", "enum": ["mcp-casos", "mcp-clientes", "mcp-conhecimento"] },
+                "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{2,63}$" },
+                "arguments_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "Hash dos argumentos: a auditoria não guarda o texto da pergunta."
+                },
+                "latency_ms": { "type": "number", "minimum": 0 },
+                "result_bytes": { "type": "integer", "minimum": 0 },
+                "truncated": { "type": "boolean" }
+              }
+            },
+            "decision": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["allow", "reasons", "policy_revision"],
+              "properties": {
+                "allow": { "type": "boolean" },
+                "reasons": { "type": "array", "items": { "type": "string" } },
+                "policy_revision": { "type": "string" }
+              }
+            },
+            "output": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["output_id", "kind", "status", "citations_total", "citations_invalid"],
+              "properties": {
+                "output_id": { "type": "string", "format": "uuid" },
+                "kind": { "type": "string", "enum": ["dossier", "chat"] },
+                "status": { "type": "string", "enum": ["complete", "incomplete"] },
+                "recommendation": {
+                  "type": ["string", "null"],
+                  "enum": ["provavel_fraude", "provavel_legitimo", "inconclusivo", null]
+                },
+                "confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+                "citations_total": { "type": "integer", "minimum": 0 },
+                "citations_invalid": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Citações que o validador removeu por não virem das ferramentas desta investigação."
+                },
+                "tool_calls": { "type": "integer", "minimum": 0 },
+                "model": { "type": ["string", "null"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
