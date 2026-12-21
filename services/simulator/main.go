@@ -3,6 +3,7 @@
 //
 //	simulator migrate  aplica as migrações (job simulator-migrate)
 //	simulator serve    API do simulador (atrás do BFF)
+//	simulator dataset  gera offline o dataset de treino do modelo (fase 2)
 package main
 
 import (
@@ -34,7 +35,7 @@ const (
 var migrationsFS embed.FS
 
 func main() {
-	svcx.Main(serviceName, map[string]svcx.Command{"migrate": migrate, "serve": serve})
+	svcx.Main(serviceName, map[string]svcx.Command{"migrate": migrate, "serve": serve, "dataset": datasetCmd})
 }
 
 func migrate(ctx context.Context) error {

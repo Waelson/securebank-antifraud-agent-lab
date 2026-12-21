@@ -15,7 +15,7 @@
   "recusada no core".
 - **Antifraude provisório com estado em memória.** As features de velocidade e recebedor
   ficam na memória do serviço, indexadas pelo relógio das transações. Reiniciar o serviço zera
-  o histórico; a feature store em Redis entra na fase 2, junto com o modelo.
+  o histórico; a feature store em Redis entrou na fase 2 (ADR 0006).
 - **Conta de liquidação sem saldo.** A contrapartida dos PIX Out é uma conta `clearing` cujo
   saldo sai do razão, para não virar uma linha disputada por todas as transações.
 - **Jaeger com memória limitada.** Cada PIX gera cerca de 60 spans. O Jaeger guarda no máximo

@@ -1,0 +1,334 @@
+{
+ "uid": "securebank-modelo",
+ "title": "SecureBank: modelo antifraude",
+ "schemaVersion": 39,
+ "version": 1,
+ "refresh": "10s",
+ "time": {
+  "from": "now-30m",
+  "to": "now"
+ },
+ "tags": [
+  "securebank",
+  "fase-2",
+  "ml"
+ ],
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "PSI do score (champion)",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 6,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "decimals": 3,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 0.1
+       },
+       {
+        "color": "red",
+        "value": 0.25
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "max by (model_version) (ml_score_psi)",
+     "legendFormat": "{{model_version}}"
+    }
+   ],
+   "description": "Population Stability Index das últimas 5 mil avaliações contra a distribuição do teste no treino. Até 0,1 estável; 0,1 a 0,25 atenção; acima de 0,25 o tráfego mudou e vale retreinar."
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Concordância do shadow (challenger)",
+   "gridPos": {
+    "x": 6,
+    "y": 0,
+    "w": 6,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(rate(fraud_shadow_decisions_total{agree=\"true\"}[5m])) / sum(rate(fraud_shadow_decisions_total[5m]))",
+     "legendFormat": "concordância"
+    }
+   ],
+   "description": "Fração das avaliações em que o challenger, com as mesmas faixas, teria tomado a mesma decisão do champion. Sem challenger, fica vazio."
+  },
+  {
+   "id": 3,
+   "type": "timeseries",
+   "title": "Taxa por faixa (decisão)",
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (decision) (rate(fraud_evaluations_total[5m])) / ignoring(decision) group_left sum(rate(fraud_evaluations_total[5m]))",
+     "legendFormat": "{{decision}}"
+    }
+   ],
+   "description": "Critério da fase 2: no máximo 5% das transações fora do APPROVED."
+  },
+  {
+   "id": 4,
+   "type": "timeseries",
+   "title": "Avaliações por segundo, por decisão e segmento",
+   "gridPos": {
+    "x": 0,
+    "y": 6,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (decision, segment) (rate(fraud_evaluations_total[1m]))",
+     "legendFormat": "{{segment}} {{decision}}"
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "bargauge",
+   "title": "Distribuição do score (últimos 15 min)",
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (le) (increase(fraud_score_bucket[15m]))",
+     "legendFormat": "{{le}}",
+     "format": "heatmap"
+    }
+   ],
+   "options": {
+    "displayMode": "gradient",
+    "orientation": "vertical",
+    "showUnfilled": true
+   }
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Latência do /fraud/evaluate (visto pelo core) e da inferência",
+   "gridPos": {
+    "x": 0,
+    "y": 14,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ms"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(core_fraud_latency_milliseconds_bucket[5m])))",
+     "legendFormat": "core -> antifraude p99"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.5, sum by (le) (rate(core_fraud_latency_milliseconds_bucket[5m])))",
+     "legendFormat": "core -> antifraude p50"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(ml_inference_latency_milliseconds_bucket[5m])))",
+     "legendFormat": "inferência p99"
+    }
+   ],
+   "description": "Critério da fase 2: p99 abaixo de 150 ms (o core corta a chamada em 150 ms)."
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Falhas: NOT_EVALUATED e erros do gateway",
+   "gridPos": {
+    "x": 12,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(rate(core_fraud_latency_milliseconds_count{decision=\"NOT_EVALUATED\"}[5m]))",
+     "legendFormat": "NOT_EVALUATED (core)"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (kind) (rate(fraud_failures_total[5m]))",
+     "legendFormat": "gateway: {{kind}}"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Feature store: atraso e eventos",
+   "gridPos": {
+    "x": 0,
+    "y": 22,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(featurestore_lag_seconds_bucket[5m])))",
+     "legendFormat": "atraso p99 (s)"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (result) (rate(featurestore_events_total[1m]))",
+     "legendFormat": "eventos {{result}}/s"
+    }
+   ],
+   "description": "Atraso entre o pix.transfer.requested e a gravação no Redis. Um evento que ainda não chegou falta nas features da transação seguinte do mesmo cliente."
+  }
+ ]
+}

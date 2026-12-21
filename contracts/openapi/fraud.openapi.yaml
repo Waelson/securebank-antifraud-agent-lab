@@ -3,9 +3,11 @@ info:
   title: Motor antifraude (SecureBank)
   version: 1.0.0
   description: |
-    Contrato final do POST /fraud/evaluate. Na fase 1 o motor é provisório (regras rígidas
-    e um score por regras); na fase 2 o XGBoost entra atrás do mesmo contrato. O core corta
-    a chamada em 150 ms e assume NOT_EVALUATED. Token com aud=api-fraude.
+    Contrato do POST /fraud/evaluate. Desde a fase 2 o antifraude é um gateway: regras
+    duras (chave marcada, lista de bloqueio), leitura da feature store no Redis, score do
+    XGBoost calibrado (serviço ml-inferencia) e faixas por segmento (bands.json). O core
+    corta a chamada em 150 ms e assume NOT_EVALUATED; o gateway responde 503 quando o Redis
+    ou a inferência não respondem (o core também assume NOT_EVALUATED). Token com aud=api-fraude.
 servers:
   - url: http://antifraude:8080
 security:
@@ -27,6 +29,7 @@ paths:
               schema: { $ref: "#/components/schemas/EvaluateResponse" }
         "400": { description: Requisição inválida }
         "401": { description: Sem token válido }
+        "503": { description: Feature store ou inferência indisponível (o core assume NOT_EVALUATED) }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -71,7 +74,7 @@ components:
         decision: { type: string, enum: [APPROVED, APPROVED_FLAGGED, STEP_UP, BLOCKED] }
         reasons:
           type: array
-          description: 3 a 5 principais motivos (SHAP a partir da fase 2)
+          description: Até 5 motivos que mais aumentaram o score (TreeSHAP do XGBoost)
           items:
             type: object
             required: [feature, contribution]

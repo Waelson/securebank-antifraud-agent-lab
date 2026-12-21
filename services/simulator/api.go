@@ -248,6 +248,13 @@ func (a *App) Start(ctx context.Context, req RunRequest, act *kafkax.Actor, name
 	start := time.Now().UTC()
 	if req.SimulatedStart != nil {
 		start = *req.SimulatedStart
+	} else if last, err := a.Store.LastSimulatedAt(ctx); err != nil {
+		return nil, err
+	} else if last.After(start) {
+		// O relógio simulado anda mais rápido que o real: sem isso a próxima execução
+		// voltaria no tempo, e o feature store (que só olha o passado de cada transação)
+		// veria os clientes sem histórico.
+		start = last.Add(time.Minute)
 	}
 	gen, err := NewGenerator(req, scen, pop, a.Location, start)
 	if err != nil {

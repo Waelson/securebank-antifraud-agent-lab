@@ -122,13 +122,35 @@ func Generate(g GenerateRequest, now time.Time) ([]SimAccount, []SimPayee) {
 		if r.Float64() < 0.5 {
 			name = pick(r, firstNames) + " " + pick(r, lastNames)
 		}
-		payees = append(payees, SimPayee{PixKey: uuidFrom(r), Kind: "legit", HolderName: name,
-			KeyCreatedAt: now.Add(-time.Duration(365+r.IntN(4*365)) * 24 * time.Hour)})
+		// Ruído (fase 2): 10% dos recebedores legítimos criaram a chave há pouco (até 60
+		// dias), senão a idade da chave sozinha separaria fraude de legítimo.
+		age := time.Duration(365+r.IntN(4*365)) * 24 * time.Hour
+		if r.Float64() < 0.10 {
+			age = time.Duration(r.IntN(60*24)) * time.Hour
+		}
+		payees = append(payees, SimPayee{PixKey: uuidFrom(r), Kind: "legit", HolderName: name, KeyCreatedAt: now.Add(-age)})
+	}
+	// Cauda longa (fase 2): recebedores legítimos que quase ninguém da base paga (o
+	// eletricista, a loja de um site). Sem ela, todo recebedor legítimo "novo" já teria
+	// sido visto por outro cliente e só as laranjas pareceriam desconhecidas.
+	for i := 0; i < g.Customers*12; i++ {
+		age := time.Duration(30+r.IntN(5*365)) * 24 * time.Hour
+		if r.Float64() < 0.15 {
+			age = time.Duration(r.IntN(30*24)) * time.Hour
+		}
+		payees = append(payees, SimPayee{PixKey: uuidFrom(r), Kind: "legit",
+			HolderName: pick(r, shopNames) + " " + pick(r, lastNames), KeyCreatedAt: now.Add(-age)})
 	}
 	for i := 0; i < g.Mules; i++ {
+		// Laranja nova: chave criada há 1 h a 10 dias. Ruído (fase 2): 35% são contas
+		// antigas (alugadas ou compradas), com a chave criada há 2 meses a 4 anos.
+		age := time.Duration(1+r.IntN(10*24)) * time.Hour
+		if r.Float64() < 0.35 {
+			age = time.Duration(60+r.IntN(4*365)) * 24 * time.Hour
+		}
 		payees = append(payees, SimPayee{PixKey: uuidFrom(r), Kind: "mule",
 			HolderName:   pick(r, firstNames) + " " + pick(r, lastNames),
-			KeyCreatedAt: now.Add(-time.Duration(1+r.IntN(10*24)) * time.Hour), // chave criada há 1 h a 10 dias
+			KeyCreatedAt: now.Add(-age),
 			Flagged:      r.Float64() < 0.05})
 	}
 
@@ -238,8 +260,8 @@ func CreatePopulation(ctx context.Context, db *pgxpool.Pool, core *CoreLab, acco
 		var ds []dir
 		for _, p := range payees[min(start, len(payees)):min(start+2000, len(payees))] {
 			ht := "pf"
-			if p.Kind == "legit" && r.Float64() < 0.4 {
-				ht = "pj"
+			if x := r.Float64(); (p.Kind == "legit" && x < 0.4) || (p.Kind == "mule" && x < 0.15) {
+				ht = "pj" // laranjas também podem ser PJ (empresas de fachada)
 			}
 			ds = append(ds, dir{PixKey: p.PixKey, KeyType: "evp", HolderName: p.HolderName, HolderType: ht,
 				ISPB: pick(r, otherISPBs), KeyCreatedAt: p.KeyCreatedAt, Flagged: p.Flagged})

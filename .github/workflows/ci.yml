@@ -82,15 +82,17 @@ jobs:
     name: Ponta a ponta (make up + make smoke)
     runs-on: ubuntu-latest
     needs: [go, contracts, ui]
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: make up (máquina limpa)
+      - name: make up (máquina limpa; a primeira subida gera o dataset e treina o modelo)
         run: make env && make up
       - name: make smoke
         run: make smoke
       - name: critério da fase 1 (2 mil transações no CI; 10 mil com make check-fase1)
         run: make check-fase1 N=2000
+      - name: critério da fase 2 (champion no MLflow, decisões do modelo, p99 < 150 ms)
+        run: make check-fase2 N=2000
       - name: antifraude fora do ar -> NOT_EVALUATED aprovado
         run: make check-nao-avaliado
       - name: consumo de memória

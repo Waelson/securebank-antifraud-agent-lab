@@ -1,0 +1,94 @@
+openapi: 3.1.0
+info:
+  title: Inferência do modelo antifraude (SecureBank)
+  version: 1.0.0
+  description: |
+    Serviço Python (FastAPI) que guarda o XGBoost calibrado em memória. Só o gateway do
+    antifraude chama (token com aud=api-ml-inferencia e azp=antifraude). O gateway lê o
+    estado das features no Redis e manda junto com o corpo do /fraud/evaluate; as features
+    são calculadas aqui com o mesmo código do treino (securebank_ml.features).
+    O champion decide; o challenger (alias no MLflow), se existir, volta em `shadow`.
+servers:
+  - url: http://ml-inferencia:8080
+security:
+  - bearer: []
+paths:
+  /score:
+    post:
+      operationId: score
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScoreRequest" }
+      responses:
+        "200":
+          description: Score do champion (e do challenger em shadow)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScoreResponse" }
+        "400": { description: Corpo sem os campos que as features usam }
+        "401": { description: Sem token válido }
+        "403": { description: Client não autorizado }
+        "503": { description: Nenhum modelo champion carregado }
+  /model:
+    get:
+      operationId: model
+      responses:
+        "200":
+          description: Versões carregadas e PSI do champion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelInfo" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    ScoreRequest:
+      type: object
+      required: [request, state]
+      properties:
+        request:
+          description: O corpo do POST /fraud/evaluate, sem mudança (contracts/openapi/fraud.openapi.yaml).
+          type: object
+        state:
+          type: object
+          description: Estado lido do Redis (fs:c:<customer_id> e fs:p:<hash da chave>); null sem histórico.
+          properties:
+            customer: { type: [object, "null"] }
+            payee: { type: [object, "null"] }
+        explain_min_score:
+          type: number
+          default: 0
+          description: Score a partir do qual os motivos (TreeSHAP, ~10 ms) são calculados. O gateway manda o corte flag do segmento.
+    Reason:
+      type: object
+      required: [feature, contribution]
+      properties:
+        feature: { type: string }
+        value: { type: [number, string, boolean, "null"] }
+        contribution: { type: number, description: Contribuição TreeSHAP em log-odds }
+    ScoreResponse:
+      type: object
+      required: [score, raw_score, reasons, model_version, latency_ms]
+      properties:
+        score: { type: number, minimum: 0, maximum: 1, description: Probabilidade calibrada (isotônica) }
+        raw_score: { type: number, description: Saída do XGBoost antes da calibração }
+        reasons:
+          type: array
+          maxItems: 5
+          description: Vazio quando o score fica abaixo de explain_min_score.
+          items: { $ref: "#/components/schemas/Reason" }
+        model_version: { type: string, examples: ["antifraude-xgb/v1"] }
+        shadow:
+          type: [object, "null"]
+          properties:
+            score: { type: number }
+            model_version: { type: string }
+        latency_ms: { type: number }
+    ModelInfo:
+      type: object
+      properties:
+        psi: { type: [number, "null"] }
+        champion: { type: [object, "null"] }
+        challenger: { type: [object, "null"] }

@@ -1,9 +1,9 @@
 {
-  "policy_version": "faixas-v1",
-  "nota": "Cortes iniciais do documento de arquitetura. PJ usa os mesmos cortes do Alta Renda. score < flag aprova; flag <= score < step_up marca; step_up <= score < block pede step-up; score >= block bloqueia.",
+  "policy_version": "faixas-v2",
+  "nota": "Fase 2: cortes sobre o score calibrado do XGBoost (probabilidade de fraude). Escolhidos a partir da proposta do treino (reports/faixas-propostas.json no MLflow) e conferidos no teste temporal: varejo e alta renda com step-up a partir de 10% e bloqueio a partir de 90%; o flag (caso para o analista) fica em 1% no varejo e 2% em alta renda e PJ, para caber no orçamento de 5% de alertas. PJ usa os cortes do Alta Renda. score < flag aprova; flag <= score < step_up marca; step_up <= score < block pede step-up; score >= block bloqueia.",
   "segments": {
-    "varejo":     { "flag": 0.50, "step_up": 0.80, "block": 0.90 },
-    "alta_renda": { "flag": 0.60, "step_up": 0.80, "block": 0.90 },
-    "pj":         { "flag": 0.60, "step_up": 0.80, "block": 0.90 }
+    "varejo":     { "flag": 0.01, "step_up": 0.10, "block": 0.90 },
+    "alta_renda": { "flag": 0.02, "step_up": 0.10, "block": 0.90 },
+    "pj":         { "flag": 0.02, "step_up": 0.10, "block": 0.90 }
   }
 }

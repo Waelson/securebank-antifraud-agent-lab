@@ -12,10 +12,11 @@ import (
 // paths e só referenciar componentes que existem.
 func TestOpenAPIContracts(t *testing.T) {
 	want := map[string][]string{
-		"core.openapi.yaml":      {"/pix/transfers", "/pix/transfers/{transfer_id}", "/pix/transfers/{transfer_id}/step-up", "/accounts/{account_id}"},
-		"fraud.openapi.yaml":     {"/fraud/evaluate"},
-		"spi.openapi.yaml":       {"/spi/settlements", "/spi/settlements/{e2e_id}/returns"},
-		"simulador.openapi.yaml": {"/runs", "/runs/{run_id}/stop", "/runs/{run_id}/data", "/runs/{run_id}/stream", "/runs/{run_id}/scoreboard", "/scenarios", "/accounts/generate"},
+		"core.openapi.yaml":          {"/pix/transfers", "/pix/transfers/{transfer_id}", "/pix/transfers/{transfer_id}/step-up", "/accounts/{account_id}"},
+		"fraud.openapi.yaml":         {"/fraud/evaluate"},
+		"ml-inferencia.openapi.yaml": {"/score", "/model"},
+		"spi.openapi.yaml":           {"/spi/settlements", "/spi/settlements/{e2e_id}/returns"},
+		"simulador.openapi.yaml":     {"/runs", "/runs/{run_id}/stop", "/runs/{run_id}/data", "/runs/{run_id}/stream", "/runs/{run_id}/scoreboard", "/scenarios", "/accounts/generate"},
 	}
 	ofs := OpenAPIFS()
 	for name, paths := range want {

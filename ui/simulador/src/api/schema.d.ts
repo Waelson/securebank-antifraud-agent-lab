@@ -290,7 +290,7 @@ export interface components {
             step_up_mode?: "auto" | "manual";
             /**
              * Format: date-time
-             * @description Início do relógio simulado (padrão = agora). O relógio anda pelos eventos: tráfego normal com 3 PIX por cliente por dia e os intervalos dos cenários.
+             * @description Início do relógio simulado (padrão = agora, ou 1 minuto depois do último instante simulado já enviado, se ele estiver no futuro: o relógio nunca volta). O relógio anda pelos eventos: tráfego normal com 3 PIX por cliente por dia e os intervalos dos cenários.
              */
             simulated_start?: string;
         };
