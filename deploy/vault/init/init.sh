@@ -76,6 +76,13 @@ for pass in owner app; do
   done
 done
 
+# Fase 4: o RAG usa pgvector. CREATE EXTENSION exige superusuário, então fica aqui (a
+# migração do rag-migrate só usa o tipo vector).
+if psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'rag'" | grep -q 1; then
+  psql -q -d rag -c "CREATE EXTENSION IF NOT EXISTS vector"
+  log "  pgvector: extensão vector no banco rag"
+fi
+
 grep -v '^[[:space:]]*#' /vault-init/services.conf | while read -r svc dbspec; do
   [ -n "${svc:-}" ] || continue
   log "AppRole: $svc"
@@ -109,6 +116,9 @@ put_client bff-simulador bff-simulador KC_SECRET_BFF_SIMULADOR
 put_client bff-analise   bff-analise   KC_SECRET_BFF_ANALISE
 put_client casos         casos         KC_SECRET_CASOS
 put_client med           servico-med   KC_SECRET_SERVICO_MED
+# fase 4
+put_client rag           rag-ingestao  KC_SECRET_RAG_INGESTAO
+put_client bff-rag       bff-rag       KC_SECRET_BFF_RAG
 
 # Chave de assinatura dos bundles do OPA (HS256): o servidor de políticas assina, a API de
 # casos e a execução do MED verificam. Um bundle sem assinatura válida não é carregado.
@@ -135,10 +145,13 @@ if [ -n "${REDIS_PASSWORD:-}" ]; then
   done
 fi
 
-# Chave da OpenAI: só no Vault, lida pelo worker do agente (fase 5).
+# Chave da OpenAI: só no Vault, lida pelo worker do agente (fase 5) e pelo processador do
+# RAG (embeddings, fase 4). Sem a chave, o RAG usa o modelo local de embeddings.
 if [ -n "${OPENAI_API_KEY:-}" ]; then
-  vault kv put secret/agent-worker/openai api_key="$OPENAI_API_KEY" >/dev/null
-  log "  chave da OpenAI gravada em secret/agent-worker/openai"
+  for svc in agent-worker rag-processador; do
+    vault kv put "secret/$svc/openai" api_key="$OPENAI_API_KEY" >/dev/null
+  done
+  log "  chave da OpenAI gravada em secret/{agent-worker,rag-processador}/openai"
 else
   log "  OPENAI_API_KEY vazia: a chave pode ser gravada depois com 'make vault-openai'"
 fi

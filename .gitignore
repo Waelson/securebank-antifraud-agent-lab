@@ -19,3 +19,4 @@ ui/*/dist/
 services/*/cases
 services/*/med
 services/*/policy
+services/*/rag

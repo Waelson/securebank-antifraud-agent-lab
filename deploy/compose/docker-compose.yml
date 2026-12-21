@@ -1,5 +1,6 @@
-# SecureBank Antifraude: fundação, fase 1 (core e simulador), fase 2 (motor com ML) e
-# fase 3 (análise de fraude: casos, política do analista, MED pelo analista).
+# SecureBank Antifraude: fundação, fase 1 (core e simulador), fase 2 (motor com ML),
+# fase 3 (análise de fraude: casos, política do analista, MED pelo analista) e fase 4
+# (plataforma de conhecimento: RAG multi-tenant com curadoria).
 #
 #   make env   gera o .env com segredos aleatórios (fora do Git)
 #   make up    sobe tudo, na ordem, e espera ficar saudável
@@ -170,6 +171,8 @@ services:
       KC_SECRET_CASOS: ${KC_SECRET_CASOS:?rode make env}
       KC_SECRET_SERVICO_MED: ${KC_SECRET_SERVICO_MED}
       KC_SECRET_LAB_ANALISTA: ${KC_SECRET_LAB_ANALISTA:?rode make env}
+      KC_SECRET_RAG_INGESTAO: ${KC_SECRET_RAG_INGESTAO:?rode make env}
+      KC_SECRET_BFF_RAG: ${KC_SECRET_BFF_RAG:?rode make env}
       KC_LAB_USER_PASSWORD: ${KC_LAB_USER_PASSWORD:?rode make env}
       KC_LAB_TOTP_SECRET: ${KC_LAB_TOTP_SECRET:?rode make env}
       BUNDLE_SIGNING_KEY: ${BUNDLE_SIGNING_KEY:?rode make env}
@@ -416,7 +419,7 @@ services:
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
       OIDC_AUDIENCE: api-auditoria
       AUDIT_VERIFY_INTERVAL: 1m
-      AUDIT_TOPICS_REGEX: ^(platform|pix|fraud|case|med|policy|agent|simulation)\..+
+      AUDIT_TOPICS_REGEX: ^(platform|pix|fraud|case|med|policy|rag|agent|simulation)\..+
       GOMEMLIMIT: 100MiB
     volumes:
       - type: volume
@@ -851,6 +854,137 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # ---------------------------------------------------------------- fase 4: plataforma de conhecimento (RAG)
+  # rag-api (Go): quarentena, validação do tipo real, varredura de PII e prompt injection, fila
+  # do curador com quatro olhos, publicação versionada e POST /search. pgvector com RLS por
+  # tenant no banco rag. rag-processador (Python): extração, chunks e embeddings (OpenAI se a
+  # chave estiver no Vault; senão o modelo local, que também é o único usado para "restrito").
+  rag-migrate:
+    build:
+      <<: *go-build
+      args: { PKG: ./services/rag }
+    image: securebank/rag:dev
+    command: ["migrate"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully }
+    environment:
+      VAULT_ADDR: http://vault:8200
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: rag-migrate }
+    networks: [plataforma, dados]
+    restart: "no"
+
+  rag-processador:
+    build:
+      context: ../..
+      dockerfile: python/rag.Dockerfile
+    image: securebank/rag-processador:dev
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      VAULT_ADDR: http://vault:8200
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      OIDC_AUDIENCE: api-rag-processador
+      ALLOWED_CLIENTS: rag-ingestao
+      EMBEDDING_PROVIDER: ${RAG_EMBEDDING_PROVIDER:-auto}   # auto | openai | local
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: rag-processador }
+    mem_limit: 192m
+    networks: [app, plataforma, observabilidade]   # app tem saída: chamada à OpenAI
+    healthcheck:
+      test: ["CMD", "securebank-rag", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  rag-api:
+    image: securebank/rag:dev
+    command: ["serve"]
+    depends_on:
+      rag-migrate: { condition: service_completed_successfully }
+      contracts-init: { condition: service_completed_successfully }
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      rag-processador: { condition: service_healthy }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: rag-api
+      VAULT_ADDR: http://vault:8200
+      KAFKA_BROKERS: kafka:9092
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      PROCESSOR_URL: http://rag-processador:8080
+      # Relevância mínima (cosseno) por modelo de embedding: abaixo disso, "não encontrei política aplicável".
+      RAG_MIN_RELEVANCE: openai/text-embedding-3-small=0.30,local/hash-ngram-v1=0.12
+      GOMEMLIMIT: 64MiB
+    mem_limit: 112m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: rag }
+    networks: [app, dados, plataforma, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # BFF + UI de conhecimento: http://localhost:5175 (hugo.contribuidor, gabi.curadora, lia.curadora...).
+  bff-conhecimento:
+    build:
+      context: ../..
+      dockerfile: services/bff/Dockerfile
+      args: { UI: conhecimento }
+    image: securebank/bff-conhecimento:dev
+    command: ["serve"]
+    depends_on:
+      vault-init: { condition: service_completed_successfully, restart: true }
+      keycloak-sync: { condition: service_completed_successfully }
+      rag-api: { condition: service_started }
+      otel-collector: { condition: service_started }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: bff-conhecimento
+      VAULT_ADDR: http://vault:8200
+      VAULT_KEYCLOAK_SECRET: bff-rag/keycloak
+      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+      PUBLIC_URL: http://localhost:5175
+      UPSTREAM_URL: http://rag-api:8080
+      REQUIRED_ROLE: contribuidor,curador,admin_plataforma,analista_n1,analista_n2,supervisor,gestor_risco
+      GOMEMLIMIT: 48MiB
+    mem_limit: 96m
+    volumes:
+      - type: volume
+        source: vault-approle
+        target: /vault/approle
+        read_only: true
+        volume: { subpath: bff-rag }
+    ports:
+      - "127.0.0.1:5175:8080"   # UI de conhecimento: http://localhost:5175
+    networks: [borda, plataforma, app, observabilidade]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   # ---------------------------------------------------------------- observabilidade
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.167.0
@@ -931,6 +1065,7 @@ services:
       JAEGER_URL: http://jaeger:16686
       CASES_URL: http://casos:8080
       POLICY_URL: http://politicas:8080
+      RAG_URL: http://rag-api:8080
       OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
     volumes:
       - type: volume

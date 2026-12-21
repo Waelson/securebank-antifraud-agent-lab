@@ -19,7 +19,10 @@ func TestOpenAPIContracts(t *testing.T) {
 		"casos.openapi.yaml":         {"/cases", "/cases/{case_id}", "/cases/{case_id}/audit", "/cases/{case_id}/assign", "/cases/{case_id}/escalate", "/cases/{case_id}/decision", "/cases/{case_id}/med", "/cases/{case_id}/facts"},
 		"med.openapi.yaml":           {"/med/requests"},
 		"politicas.openapi.yaml":     {"/bundles/{file}", "/policy/{bundle}", "/policy/{bundle}/proposals", "/policy/proposals/{id}/approve", "/policy/proposals/{id}/reject"},
-		"simulador.openapi.yaml":     {"/runs", "/runs/{run_id}/stop", "/runs/{run_id}/data", "/runs/{run_id}/stream", "/runs/{run_id}/scoreboard", "/scenarios", "/accounts/generate"},
+		"rag.openapi.yaml": {"/whoami", "/collections", "/documents", "/documents/{id}", "/documents/{id}/rollback", "/versions", "/versions/{id}",
+			"/versions/{id}/alerts/{alert}/resolve", "/versions/{id}/approve", "/versions/{id}/reject", "/versions/{id}/retire", "/versions/{id}/retry",
+			"/search", "/usage", "/tenants"},
+		"simulador.openapi.yaml": {"/runs", "/runs/{run_id}/stop", "/runs/{run_id}/data", "/runs/{run_id}/stream", "/runs/{run_id}/scoreboard", "/scenarios", "/accounts/generate"},
 	}
 	ofs := OpenAPIFS()
 	for name, paths := range want {
