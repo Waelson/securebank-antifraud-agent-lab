@@ -45,6 +45,47 @@ volumes:
   langfuse-clickhouse-data: {}   # fase 5: traces do Langfuse
   langfuse-s3-data: {}           # fase 5: eventos e mídia do Langfuse (S3)
 
+
+# Base dos servidores MCP (mesma imagem). Sem build aqui: três builds da mesma tag ao mesmo
+# tempo falham com "image already exists".
+x-mcp: &mcp
+  image: securebank/mcp:dev
+  command: ["serve"]
+  depends_on:
+    vault-init: { condition: service_completed_successfully, restart: true }
+    keycloak-sync: { condition: service_completed_successfully }
+    contracts-init: { condition: service_completed_successfully }
+    politicas: { condition: service_healthy }
+    casos: { condition: service_healthy }
+    pseudonimizador: { condition: service_healthy }
+    otel-collector: { condition: service_started }
+  environment: &mcp-env
+    <<: *otel-env
+    OTEL_SERVICE_NAME: mcp-casos
+    MCP_SERVER: casos
+    VAULT_ADDR: http://vault:8200
+    KAFKA_BROKERS: kafka:9092
+    OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
+    BUNDLE_URL: http://politicas:8080/bundles/mcp.tar.gz
+    CASES_URL: http://casos:8080
+    RAG_URL: http://rag-api:8080
+    PSEUDO_URL: http://pseudonimizador:8080
+    GOMEMLIMIT: 32MiB
+  mem_limit: 48m
+  volumes:
+    - type: volume
+      source: vault-approle
+      target: /vault/approle
+      read_only: true
+      volume: { subpath: mcp-casos }
+  networks: [agente, app, plataforma, dados, observabilidade]
+  healthcheck:
+    test: ["CMD", "/app", "healthcheck"]
+    interval: 5s
+    timeout: 3s
+    retries: 30
+  restart: unless-stopped
+
 services:
   # ---------------------------------------------------------------- dados
   postgres:
@@ -1053,46 +1094,11 @@ services:
 
   # Servidores MCP de leitura (Streamable HTTP, sem estado). Mesmo binário, um por domínio:
   # cada um valida o próprio aud, a política mcp.ferramentas e o caso preso no caminho.
-  mcp-casos: &mcp
-    build:
+  mcp-casos:
+    <<: *mcp
+    build: # só o mcp-casos constrói securebank/mcp:dev; os outros usam a mesma imagem
       <<: *go-build
       args: { PKG: ./services/mcp }
-    image: securebank/mcp:dev
-    command: ["serve"]
-    depends_on:
-      vault-init: { condition: service_completed_successfully, restart: true }
-      keycloak-sync: { condition: service_completed_successfully }
-      contracts-init: { condition: service_completed_successfully }
-      politicas: { condition: service_healthy }
-      casos: { condition: service_healthy }
-      pseudonimizador: { condition: service_healthy }
-      otel-collector: { condition: service_started }
-    environment: &mcp-env
-      <<: *otel-env
-      OTEL_SERVICE_NAME: mcp-casos
-      MCP_SERVER: casos
-      VAULT_ADDR: http://vault:8200
-      KAFKA_BROKERS: kafka:9092
-      OIDC_ISSUER: http://keycloak.localhost:8080/realms/securebank
-      BUNDLE_URL: http://politicas:8080/bundles/mcp.tar.gz
-      CASES_URL: http://casos:8080
-      RAG_URL: http://rag-api:8080
-      PSEUDO_URL: http://pseudonimizador:8080
-      GOMEMLIMIT: 32MiB
-    mem_limit: 48m
-    volumes:
-      - type: volume
-        source: vault-approle
-        target: /vault/approle
-        read_only: true
-        volume: { subpath: mcp-casos }
-    networks: [agente, app, plataforma, dados, observabilidade]
-    healthcheck:
-      test: ["CMD", "/app", "healthcheck"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-    restart: unless-stopped
 
   mcp-clientes:
     <<: *mcp
