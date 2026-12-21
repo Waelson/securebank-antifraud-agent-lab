@@ -328,7 +328,7 @@ func fase6(ctx context.Context, smokeToken string) {
 
 	// 2. Conta laranja dentro dos limites: MED automático sem ação humana.
 	before := getWorker(ctx, n2.T())
-	done, cases := laranja(ctx, token, n2, func(d caseDetail) bool {
+	done, cases := laranja(ctx, token, n2, 3, func(d caseDetail) bool {
 		return d.Case.DecidedByAgent && d.Case.MEDStatus != nil && *d.Case.MEDStatus == "executed"
 	})
 	w := getWorker(ctx, n2.T())
@@ -364,6 +364,16 @@ func fase6(ctx context.Context, smokeToken string) {
 			wb := getWorker(ctx, n2.T())
 			env, _ := kafkax.NewEnvelope(ctx, "case.opened", "1.0", "casos", payloadData(opened))
 			env.Actor = &kafkax.Actor{Type: "service", ID: "casos"}
+			// Reentrega de verdade: mesmo event_id e trace_id do evento original (o smoke
+			// não tem span, e trace_id vazio não passa no schema).
+			if orig, ok := opened["payload"].(map[string]any); ok {
+				if id, _ := orig["event_id"].(string); id != "" {
+					env.EventID = id
+				}
+				if tid, _ := orig["trace_id"].(string); tid != "" {
+					env.TraceID = tid
+				}
+			}
 			perr := prod.Publish(ctx, "case.opened", c.CaseID, env)
 			prod.Close()
 			var wa workerStats
@@ -376,8 +386,8 @@ func fase6(ctx context.Context, smokeToken string) {
 			}
 			outs := agentOutputsBy(ctx, n2.T(), c.CaseID, workerClient)
 			step(perr == nil && wa.Skipped["repetido"] > wb.Skipped["repetido"] && outs == 1,
-				"case.opened repetido: o worker recebeu e descartou pela reserva (repetidos %d -> %d); o caso tem %d dossiê do worker",
-				wb.Skipped["repetido"], wa.Skipped["repetido"], outs)
+				"case.opened repetido: o worker recebeu e descartou pela reserva (repetidos %d -> %d); o caso tem %d dossiê do worker (publicar: %v)",
+				wb.Skipped["repetido"], wa.Skipped["repetido"], outs, perr)
 		} else {
 			step(false, "republicar case.opened: %v (evento na auditoria: %v)", err, opened != nil)
 		}
@@ -388,7 +398,10 @@ func fase6(ctx context.Context, smokeToken string) {
 	low["limite_valor_centavos"] = map[string]any{"varejo": 1000, "alta_renda": 1000, "pj": 1000}
 	rLow := changeConfig(ctx, g1.T(), g2.T(), "autonomia", low, "teste de fumaça da fase 6: limite do agente em R$ 10")
 	waitMEDRevision(ctx, g1.T(), rLow)
-	denied, _ := laranja(ctx, token, n2, func(d caseDetail) bool {
+	// Uma execução ao vivo; o modelo costuma bloquear a chave laranja depois de várias
+	// execuções (REJECTED: não há o que recuperar). Sem caso ao vivo, o passo 6 confere o
+	// limite de valor pela mesma ferramenta do worker (propose_med) num caso elegível.
+	denied, _ := laranja(ctx, token, n2, 1, func(d caseDetail) bool {
 		return d.Case.AgentMEDStatus != nil && *d.Case.AgentMEDStatus == "denied" &&
 			slices.ContainsFunc(d.Case.AgentMEDReason, func(m string) bool { return strings.Contains(m, "valor acima do limite") })
 	})
@@ -397,7 +410,7 @@ func fase6(ctx context.Context, smokeToken string) {
 		step(c.Status != "decided" && !c.DecidedByAgent && c.MEDStatus == nil,
 			"%s (%s) acima do limite: segue na fila (%s) com o motivo %q", c.CaseNumber, brl(c.AmountCents), c.Status, c.AgentMEDReason)
 	} else {
-		step(false, "caso acima do limite negado pela política com o motivo de valor")
+		fmt.Println("   nenhuma fraude liquidada nesta execução ao vivo: o limite de valor é conferido no passo 6")
 	}
 
 	// 5. Kill switch do worker: casos novos não são investigados.
@@ -414,7 +427,7 @@ func fase6(ctx context.Context, smokeToken string) {
 	wb := getWorker(ctx, n2.T())
 	start := time.Now().UTC()
 	runID := startRun(ctx, token.T(), map[string]any{"mode": "scenarios", "tps": 4, "scenario_ids": []string{"conta-laranja"},
-		"instances_per_scenario": 1, "seed": time.Now().Unix()%1000 + 2, "step_up_mode": "auto.T()"})
+		"instances_per_scenario": 1, "seed": time.Now().Unix()%1000 + 2, "step_up_mode": "auto"})
 	waitRun(ctx, token.T(), runID)
 	time.Sleep(15 * time.Second)
 	wa := getWorker(ctx, n2.T())
@@ -423,9 +436,11 @@ func fase6(ctx context.Context, smokeToken string) {
 	for id := range offCases {
 		investigated += agentOutputsBy(ctx, n2.T(), id, workerClient)
 	}
-	step(len(offCases) > 0 && investigated == 0 && wa.Skipped["desligado"] > wb.Skipped["desligado"],
+	// "desligado" vem do status em cache; "negado" é a política recusando a reserva (cache velho).
+	offSkips := wa.Skipped["desligado"] + wa.Skipped["negado"] - wb.Skipped["desligado"] - wb.Skipped["negado"]
+	step(runID != "" && len(offCases) > 0 && investigated == 0 && offSkips > 0,
 		"worker desligado: %d casos novos, nenhum investigado (descartados pelo kill switch: %d)",
-		len(offCases), wa.Skipped["desligado"]-wb.Skipped["desligado"])
+		len(offCases), offSkips)
 
 	// 6. Limite diário: 21 propostas ao mesmo tempo, 20 vagas.
 	relaxed := cloneCfg(autOn)
@@ -434,8 +449,12 @@ func fase6(ctx context.Context, smokeToken string) {
 	relaxed["evidencias_minimas"], relaxed["citacoes_minimas"] = 0, 0
 	// Casos elegíveis com o worker ainda desligado (o tráfego extra não vira investigação nem
 	// gasta vaga); depois o client volta a ser habilitado, sem tráfego novo, para o smoke propor.
-	elig := eligibleCases(ctx, token.T(), n2.T(), 22)
-	step(len(elig) >= 22, "%d casos abertos, liquidados e sem decisão para o teste do limite diário", len(elig))
+	need := 22
+	if denied == nil {
+		need = 23
+	}
+	elig := eligibleCases(ctx, token.T(), n2.T(), need)
+	step(len(elig) >= need, "%d casos abertos, liquidados e sem decisão para o teste do limite diário", len(elig))
 	_, mcpNow := getBundle(ctx, g1.T(), "mcp")
 	mcpBack := cloneCfg(mcpNow.Active.Config)
 	if cl, ok := mcpBack["clientes"].(map[string]any)[workerClient].(map[string]any); ok {
@@ -447,7 +466,7 @@ func fase6(ctx context.Context, smokeToken string) {
 	relaxed["limite_diario"] = used + 20
 	rRel := changeConfig(ctx, g1.T(), g2.T(), "autonomia", relaxed, "teste de fumaça da fase 6: 20 vagas no limite diário")
 	waitMEDRevision(ctx, g1.T(), rRel)
-	if len(elig) >= 22 {
+	if len(elig) >= need {
 		outs := make([]string, len(elig))
 		for i, id := range elig {
 			o, e := mcpCall(ctx, mcpCasosURL, auto.T(), id, "attach_agent_output", map[string]any{
@@ -489,6 +508,22 @@ func fase6(ctx context.Context, smokeToken string) {
 		u := getUsage(ctx, g1.T())
 		step(count["executed"] == 20 && count["denied"] == 1 && limitDeny == 1 && u.Used == used+20,
 			"21 propostas simultâneas, 20 vagas: %d executados, %d negado pelo limite diário (uso %d/%v) %v", count["executed"], limitDeny, u.Used, u.Limit, count)
+
+		// 4 (sem caso ao vivo). Limite de valor de R$ 10 pela mesma ferramenta do worker.
+		if denied == nil {
+			lowRel := cloneCfg(relaxed)
+			lowRel["limite_valor_centavos"] = map[string]any{"varejo": 1000, "alta_renda": 1000, "pj": 1000}
+			lowRel["limite_diario"] = min(used+40, 1000)
+			rLR := changeConfig(ctx, g1.T(), g2.T(), "autonomia", lowRel, "teste de fumaça da fase 6: limite do agente em R$ 10")
+			waitMEDRevision(ctx, g1.T(), rLR)
+			r, e := mcpCall(ctx, mcpMedURL, auto.T(), elig[22], "propose_med", map[string]any{
+				"output_id": outs[22], "justificativa": "teste de fumaça: caso acima do limite de valor"})
+			d := getDetail(ctx, n2.T(), elig[22])
+			motivos := fmt.Sprint(r["motivos"])
+			step(e == "" && r["status"] == "denied" && strings.Contains(motivos, "valor acima do limite") &&
+				d.Case.Status != "decided" && !d.Case.DecidedByAgent && d.Case.MEDStatus == nil,
+				"%s (%s) acima do limite: segue na fila (%s) com o motivo %s %s", d.Case.CaseNumber, brl(d.Case.AmountCents), d.Case.Status, motivos, e)
+		}
 
 		// 7. Kill switch do MED automático: nega em segundos.
 		more := cloneCfg(relaxed)
@@ -542,9 +577,9 @@ func (t *tokenSrc) T() string {
 // Só transferência liquidada tem MED: quando o motor já pede step-up para a chave laranja e o
 // pagador nega, a transferência é rejeitada e o worker não propõe nada. Por isso pode precisar
 // de mais de uma execução (outra chave laranja, sem histórico).
-func laranja(ctx context.Context, token, analyst *tokenSrc, match func(caseDetail) bool) (*caseDetail, map[string]caseDetail) {
+func laranja(ctx context.Context, token, analyst *tokenSrc, attempts int, match func(caseDetail) bool) (*caseDetail, map[string]caseDetail) {
 	var cases map[string]caseDetail
-	for attempt := 1; attempt <= 3 && ctx.Err() == nil; attempt++ {
+	for attempt := 1; attempt <= attempts && ctx.Err() == nil; attempt++ {
 		start := time.Now().UTC()
 		runID := startRun(ctx, token.T(), map[string]any{"mode": "scenarios", "tps": 3, "scenario_ids": []string{"conta-laranja"},
 			"instances_per_scenario": 3, "seed": time.Now().UnixNano() % 1_000_000, "step_up_mode": "auto"})
@@ -611,27 +646,34 @@ func eligibleCases(ctx context.Context, smokeToken, analyst string, n int) []str
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		out = out[:0]
-		_, raw, _ := send(ctx, http.MethodGet, casesURL+"/cases?view=unassigned&limit=200", analyst, nil, nil)
-		var list struct {
-			Items []struct {
-				CaseID         string  `json:"case_id"`
-				TransferID     string  `json:"transfer_id"`
-				Status         string  `json:"status"`
-				FinalStatus    string  `json:"final_status"`
-				MEDStatus      *string `json:"med_status"`
-				AgentMEDStatus *string `json:"agent_med_status"`
-			} `json:"items"`
-		}
-		_ = json.Unmarshal(raw, &list)
-		for _, it := range list.Items {
-			if it.Status != "open" || it.FinalStatus != "COMPLETED" || it.MEDStatus != nil || it.AgentMEDStatus != nil {
-				continue
+		// A fila ordena por prioridade e depois pelos mais antigos: casos velhos de outras
+		// execuções ocupam as primeiras páginas, então percorre até 2000 casos.
+		for off := 0; off < 2000 && len(out) < n; off += 200 {
+			_, raw, _ := send(ctx, http.MethodGet, fmt.Sprintf("%s/cases?view=unassigned&limit=200&offset=%d", casesURL, off), analyst, nil, nil)
+			var list struct {
+				Items []struct {
+					CaseID         string  `json:"case_id"`
+					TransferID     string  `json:"transfer_id"`
+					Status         string  `json:"status"`
+					FinalStatus    string  `json:"final_status"`
+					MEDStatus      *string `json:"med_status"`
+					AgentMEDStatus *string `json:"agent_med_status"`
+				} `json:"items"`
 			}
-			if settled(ctx, smokeToken, it.TransferID) {
-				out = append(out, it.CaseID)
-				if len(out) == n {
-					return out
+			_ = json.Unmarshal(raw, &list)
+			for _, it := range list.Items {
+				if it.Status != "open" || it.FinalStatus != "COMPLETED" || it.MEDStatus != nil || it.AgentMEDStatus != nil {
+					continue
 				}
+				if settled(ctx, smokeToken, it.TransferID) {
+					out = append(out, it.CaseID)
+					if len(out) == n {
+						return out
+					}
+				}
+			}
+			if len(list.Items) < 200 {
+				break
 			}
 		}
 		if started == "" {

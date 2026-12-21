@@ -186,7 +186,7 @@ func startRun(ctx context.Context, token string, req map[string]any) string {
 
 // waitRun espera a execução sair de running/paused.
 func waitRun(ctx context.Context, token, id string) {
-	for ctx.Err() == nil {
+	for id != "" && ctx.Err() == nil {
 		var row struct {
 			Status string `json:"status"`
 		}
