@@ -5,13 +5,14 @@
 # com quatro olhos). Quem decide é a API; a UI só esconde botões.
 #
 # input:
-#   action           assign | reassign | decide | escalate | request_med
+#   action           assign | reassign | decide | escalate | request_med | contest_agent_med
 #   outcome          fraud | legitimate (em decide)
 #   justification    texto livre (fica na auditoria)
 #   target_assignee  em reassign
 #   actor            {id, roles[], actor_type, mfa_age_s, segments[]}  (do token)
 #   case             {status, assignee, outcome, segment, amount_cents, customer_id,
-#                     final_status, settled, med_status}               (da base, nunca do pedido)
+#                     final_status, settled, med_status, decided_by_agent,
+#                     agent_contested}                                (da base, nunca do pedido)
 package analista.acoes
 
 import rego.v1
@@ -23,7 +24,7 @@ allow if {
 	count(deny) == 0
 }
 
-acoes := {"assign", "reassign", "decide", "escalate", "request_med"}
+acoes := {"assign", "reassign", "decide", "escalate", "request_med", "contest_agent_med"}
 
 # Quem pode cada ação (RBAC). Os atributos (ABAC) vêm nas regras de deny abaixo.
 permitidos := {
@@ -32,6 +33,7 @@ permitidos := {
 	"decide": {"analista_n1", "analista_n2", "supervisor"},
 	"escalate": {"analista_n1", "analista_n2"},
 	"request_med": {"analista_n2", "supervisor"},
+	"contest_agent_med": {"analista_n2", "supervisor"},
 }
 
 acao_conhecida if input.action in acoes
@@ -128,7 +130,7 @@ deny contains "analista N1 aprova ou escala; confirmar fraude exige N2 ou superv
 	not n2_ou_supervisor
 }
 
-precisa_justificativa if input.action in {"reassign", "escalate", "request_med"}
+precisa_justificativa if input.action in {"reassign", "escalate", "request_med", "contest_agent_med"}
 
 precisa_justificativa if {
 	input.action == "decide"
@@ -176,4 +178,16 @@ deny contains msg if {
 	limite := object.get(cfg, ["limite_med_n2_centavos", input.case.segment], 0)
 	input.case.amount_cents > limite
 	msg := sprintf("valor acima do limite do analista N2 no segmento %s (até R$ %v)", [input.case.segment, limite / 100])
+}
+
+# --- contestação do MED executado pelo agente (fase 6)
+
+deny contains "só um MED executado pelo agente pode ser contestado" if {
+	input.action == "contest_agent_med"
+	object.get(input.case, "decided_by_agent", false) != true
+}
+
+deny contains "o MED do agente já foi contestado" if {
+	input.action == "contest_agent_med"
+	object.get(input.case, "agent_contested", false) == true
 }

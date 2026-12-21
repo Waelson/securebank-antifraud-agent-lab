@@ -1,0 +1,14 @@
+{
+  "med_automatico_habilitado": false,
+  "clientes_autorizados": ["agente-autonomo"],
+  "limite_valor_centavos": { "varejo": 200000, "alta_renda": 500000, "pj": 500000 },
+  "limite_diario": 20,
+  "confianca_minima": 0.8,
+  "confianca_agente_minima": 0.75,
+  "evidencias_minimas": 2,
+  "evidencias_para_confianca_total": 4,
+  "citacoes_minimas": 2,
+  "pesos": { "agente": 0.6, "evidencias": 0.4 },
+  "sinais": { "chave_recente_dias": 30, "pagadores_distintos_min": 3, "valor_atipico_vezes": 4 },
+  "tipologias_permitidas": ["conta_laranja", "account_takeover", "falsa_central", "pequenas_em_sequencia", "recebedor_novo_madrugada"]
+}

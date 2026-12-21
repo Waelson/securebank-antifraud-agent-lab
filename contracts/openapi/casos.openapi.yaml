@@ -19,7 +19,8 @@ paths:
       parameters:
         - name: view
           in: query
-          schema: { type: string, enum: [queue, mine, unassigned, escalated, decided, all], default: queue }
+          schema: { type: string, enum: [queue, mine, unassigned, escalated, decided, agent, all], default: queue }
+          description: agent = casos em que o agente propôs MED (fase 6), executado ou negado
         - { name: segment, in: query, schema: { type: string, enum: [varejo, alta_renda, pj] } }
         - { name: decision, in: query, schema: { type: string, enum: [APPROVED_FLAGGED, STEP_UP, BLOCKED] } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
@@ -144,7 +145,13 @@ paths:
     get:
       operationId: getCaseFacts
       summary: Fatos do caso para a política (só o client servico-med)
-      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      description: |
+        Fase 6: também evidence (sinais das fontes oficiais: idade da chave, pagadores distintos
+        em 24 h, chave marcada no DICT, aparelho novo...) e, com output_id, proposal (o dossiê
+        gravado do agente: client, status, recomendação, confiança, tipologia e citações).
+      parameters:
+        - { $ref: "#/components/parameters/CaseID" }
+        - { name: output_id, in: query, schema: { type: string, format: uuid } }
       responses:
         "200":
           description: Caso e fatos usados no input do OPA
@@ -155,6 +162,8 @@ paths:
                 properties:
                   case: { $ref: "#/components/schemas/Case" }
                   facts: { type: object, additionalProperties: true }
+                  evidence: { type: object, additionalProperties: true }
+                  proposal: { type: [object, "null"], additionalProperties: true }
   /cases/{case_id}/context:
     get:
       operationId: getCaseContext
@@ -212,6 +221,72 @@ paths:
                 properties:
                   outputs: { type: array, items: { $ref: "#/components/schemas/AgentOutput" } }
                   legend: { type: object, additionalProperties: { type: string } }
+  /cases/{case_id}/investigations:
+    post:
+      operationId: claimInvestigation
+      summary: Reserva a investigação autônoma do caso (só mcp-casos, ferramenta claim_investigation)
+      description: |
+        Fase 6. Chave case_id + versão do agente: um case.opened repetido não gera duas
+        investigações. Uma reserva "running" parada há mais de 5 min pode ser retomada.
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent_version, actor_client]
+              properties:
+                agent_version: { type: string }
+                actor_client: { type: string, enum: [agente-autonomo] }
+      responses:
+        "201":
+          description: Reservada
+          content:
+            application/json:
+              schema: { type: object, properties: { claimed: { const: true }, attempt: { type: integer } } }
+        "200":
+          description: Já investigado ou em andamento
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  claimed: { const: false }
+                  status: { type: string, enum: [running, done] }
+                  started_at: { type: string, format: date-time }
+                  reason: { type: string }
+        "404": { description: Caso não encontrado }
+  /cases/{case_id}/contest:
+    post:
+      operationId: contestAgentMED
+      summary: Contesta o MED executado pelo agente (N2 ou supervisor, política analista.acoes)
+      parameters: [{ $ref: "#/components/parameters/CaseID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [justification]
+              properties:
+                justification: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        "200": { $ref: "#/components/responses/Case" }
+        "403": { $ref: "#/components/responses/Denied" }
+  /agent-metrics:
+    get:
+      operationId: getAgentMetrics
+      description: "Fora de /agent: no BFF, /api/agent/* vai para a API do agente."
+      summary: Métricas do agente autônomo (investigações, dossiês, MEDs executados, negados e contestados)
+      parameters:
+        - { name: hours, in: query, schema: { type: integer, minimum: 1, maximum: 720, default: 24 } }
+      responses:
+        "200":
+          description: Métricas da janela
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentMetrics" }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -259,6 +334,13 @@ components:
         med_status: { type: [string, "null"], enum: [executed, denied, failed, null] }
         med_protocol: { type: [string, "null"] }
         trace_id: { type: [string, "null"] }
+        decided_by_agent: { type: boolean, description: "Fase 6: decidido pelo MED automático do agente" }
+        agent_med_status: { type: [string, "null"], enum: [executed, denied, failed, null], description: Resultado da última proposta de MED do agente }
+        agent_med_reasons: { type: [array, "null"], items: { type: string }, description: Motivos da negação (med.autonomia) }
+        agent_med_info: { type: [object, "null"], additionalProperties: true, description: "info de med.autonomia: confiança composta, sinais, limites" }
+        agent_contested_by: { type: [string, "null"] }
+        agent_contested_at: { type: [string, "null"], format: date-time }
+        agent_contest_reason: { type: [string, "null"] }
         opened_at: { type: string, format: date-time }
         sla_due_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -482,3 +564,27 @@ components:
         payload: { type: object, additionalProperties: true }
         prev_hash: { type: string }
         hash: { type: string }
+    AgentMetrics:
+      type: object
+      properties:
+        hours: { type: integer }
+        since: { type: string, format: date-time }
+        investigations: { type: object, additionalProperties: { type: integer }, description: "por status: running, done" }
+        dossiers:
+          type: object
+          properties:
+            total: { type: integer }
+            incomplete: { type: integer }
+            by_recommendation: { type: object, additionalProperties: { type: integer } }
+            avg_confidence: { type: [number, "null"] }
+        med:
+          type: object
+          properties:
+            executed: { type: integer }
+            denied: { type: integer }
+            failed: { type: integer }
+            contested: { type: integer }
+            contest_rate: { type: number }
+            top_deny_reasons:
+              type: array
+              items: { type: object, properties: { reason: { type: string }, count: { type: integer } } }

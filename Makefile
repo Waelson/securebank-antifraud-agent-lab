@@ -2,7 +2,7 @@
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env
 
 .DEFAULT_GOAL := help
-.PHONY: help env up down clean ps logs smoke check-fase1 check-fase2 check-fase3 check-fase4 check-fase5 agent-eval rag-seed check-nao-avaliado seed stats test test-go test-py test-ui lint contracts ui vault-openai ml-train ml-promote ml-compare ml-labels ml-train-live ui-analise ui-conhecimento
+.PHONY: help env up down clean ps logs smoke check-fase1 check-fase2 check-fase3 check-fase4 check-fase5 check-fase6 agent-eval rag-seed check-nao-avaliado seed stats test test-go test-py test-ui lint contracts ui vault-openai ml-train ml-promote ml-compare ml-labels ml-train-live ui-analise ui-conhecimento
 
 help: ## lista os comandos
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-13s %s\n", $$1, $$2}'
@@ -23,6 +23,7 @@ up: env ## sobe tudo na ordem definida e espera ficar saudável (a 1a vez treina
 	@echo "Análise   http://localhost:5173                 (ana.n1, bruno.n2, carla.supervisora, diego.gestor; com TOTP)"
 	@echo "Conhecim. http://localhost:5175                 (hugo.contribuidor, gabi.curadora, lia.curadora; otto.curador no tenant pld)"
 	@echo "Langfuse  http://localhost:3001                 (admin@securebank.lab / LANGFUSE_ADMIN_PASSWORD)"
+	@echo "Agente    autônomo DESLIGADO na subida: ligue pela tela Política da análise (quatro olhos)"
 	@echo
 	@echo "Próximo passo: make smoke (e make rag-seed para carregar o conteúdo inicial do RAG)"
 
@@ -56,6 +57,10 @@ check-fase4: ## critério da fase 4: só aprovado aparece, vigência, injection 
 
 check-fase5: ## critério da fase 5: dossiê por token exchange, citações válidas, isolamento do caso, Langfuse sem PII, mesmo trace_id
 	$(COMPOSE) --profile tools run --rm --build smoke fase5
+
+check-fase6: ## critério da fase 6: worker por case.opened, MED automático nos limites, limite diário, kill switches e rede isolada
+	$(COMPOSE) exec -T agente securebank-agent netcheck
+	$(COMPOSE) --profile tools run --rm --build smoke fase6
 
 agent-eval: ## avaliação do agente: ~40 casos reais por cenário + chat + red team, com o experimento no Langfuse
 	$(COMPOSE) --profile tools run --rm --build agent-eval
@@ -97,7 +102,7 @@ vault-openai: ## grava a chave da OpenAI no Vault sem deixá-la no disco
 GO_PKGS := ./contracts/... ./services/pkg/... ./services/audit/... ./services/tools/... \
 	./services/core/... ./services/fraud/... ./services/spi/... ./services/simulator/... ./services/bff/... \
 	./services/cases/... ./services/med/... ./services/policy/... ./services/rag/... \
-	./services/pseudo/... ./services/mcp/...
+	./services/pseudo/... ./services/mcp/... ./services/egress/...
 
 test: test-go test-py test-ui ## todos os testes
 

@@ -30,6 +30,9 @@ type Decision struct {
 	Deny     []string `json:"deny"`
 	Package  string   `json:"package"`
 	Revision string   `json:"revision"`
+	// Info é o objeto opcional "info" do pacote: valores calculados pela política que vão
+	// para a auditoria (ex.: a confiança composta de med.autonomia).
+	Info map[string]any `json:"info,omitempty"`
 }
 
 // Engine guarda a consulta já preparada e permite trocar a política em memória.
@@ -95,6 +98,9 @@ func (e *Engine) Eval(ctx context.Context, input any) (Decision, error) {
 	if len(rs) == 1 && len(rs[0].Expressions) == 1 {
 		if obj, ok := rs[0].Expressions[0].Value.(map[string]any); ok {
 			d.Allow, _ = obj["allow"].(bool)
+			if info, ok := obj["info"].(map[string]any); ok {
+				d.Info = info
+			}
 			if deny, ok := obj["deny"].([]any); ok {
 				for _, m := range deny {
 					d.Deny = append(d.Deny, fmt.Sprint(m))

@@ -988,7 +988,7 @@
           }
         }
       ],
-      "description": "Fase 5: agente sem humano (avaliação; worker por evento na fase 6). Só fala com os servidores MCP."
+      "description": "Fase 5: agente sem humano para a avaliação (make agent-eval). Só fala com os servidores MCP de leitura."
     },
     {
       "clientId": "agente-assistente",
@@ -1506,6 +1506,159 @@
         }
       ],
       "description": "Fase 5: servidor MCP da plataforma de conhecimento (busca no RAG). Também é a audiência do token do agente."
+    },
+    {
+      "clientId": "mcp-med",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KC_SECRET_MCP_MED}",
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect",
+      "attributes": {},
+      "protocolMappers": [
+        {
+          "name": "actor_type",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "actor_type",
+            "claim.value": "service",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "aud-api-med",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-med",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-casos",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-casos",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-api-politicas",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "api-politicas",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ],
+      "description": "Fase 6: servidor MCP do MED (propose_med, classe proposta). Também é a audiência do token do worker. Só ele envia propostas ao serviço de execução do MED."
+    },
+    {
+      "clientId": "agente-autonomo",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KC_SECRET_AGENTE_AUTONOMO}",
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect",
+      "attributes": {
+        "access.token.lifespan": "180"
+      },
+      "protocolMappers": [
+        {
+          "name": "actor_type",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "actor_type",
+            "claim.value": "agent",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "tenant",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "tenant",
+            "claim.value": "antifraude",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "aud-mcp-casos",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "mcp-casos",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-mcp-clientes",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "mcp-clientes",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-mcp-conhecimento",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "mcp-conhecimento",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "aud-mcp-med",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "mcp-med",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ],
+      "description": "Fase 6: worker autônomo por case.opened. Só fala com os servidores MCP (inclusive mcp-med/propose_med); kill switch em mcp.ferramentas (clientes.agente-autonomo.habilitado)."
     }
   ],
   "users": [
@@ -1611,6 +1764,22 @@
       "username": "service-account-mcp-conhecimento",
       "enabled": true,
       "serviceAccountClientId": "mcp-conhecimento",
+      "realmRoles": [
+        "default-roles-securebank"
+      ]
+    },
+    {
+      "username": "service-account-mcp-med",
+      "enabled": true,
+      "serviceAccountClientId": "mcp-med",
+      "realmRoles": [
+        "default-roles-securebank"
+      ]
+    },
+    {
+      "username": "service-account-agente-autonomo",
+      "enabled": true,
+      "serviceAccountClientId": "agente-autonomo",
       "realmRoles": [
         "default-roles-securebank"
       ]

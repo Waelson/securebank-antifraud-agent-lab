@@ -2,10 +2,13 @@
 # anotações (securebank_agent.tools.canonical). Mudou a ferramenta no servidor Go? O teste
 # services/mcp (TestToolsSnapshot -update) regrava testdata/tools.json e o teste Python
 # test_allowlist_bate_com_servidores mostra o hash novo: revise a mudança e troque aqui.
+# attach_agent_output, claim_investigation e propose_med são ferramentas de código: passam pela
+# allowlist, mas nunca são entregues ao LLM (tools.CODE_ONLY).
 versao: 1
 servidores:
   mcp-casos:
     attach_agent_output: 073a8183cdc29e3dfa42c3a71c114a1dcdb3ba901c85948e75ab995cb3f1ffcf
+    claim_investigation: f9ef8088cf08a8541939a9f5f6dde3205da72ba92e50383a24913db56debd3f6
     get_case_summary: 9654e2276ce680336fe32294a2b69e3fa5bca908910b411a6b11c397db9971df
     get_related_cases: 8f21b4adacf6be0284c2d09ec59bf8b4fa056b5113a94bb44247897740d24287
     get_transaction_history: 21ab1d73703e5177e184544423efa1035596b0f5eb2c76dd3c0c218e0906664b
@@ -16,3 +19,5 @@ servidores:
     get_transfers_to_recipient: 8c0d824b82eb1e494ee2cb0254dbff938e4e505458a4ed9849b8026e55cf42a3
   mcp-conhecimento:
     search_policies: 8bd1d9cba2ce0b85af08b9e251a8bf741183816caf34aafd5c893070f1cddbc6
+  mcp-med:
+    propose_med: 8870f4ca7debc11573505a7abd84509be64882c7196d042cda41f1d9c5718cc1

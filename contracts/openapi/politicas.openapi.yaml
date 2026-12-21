@@ -45,6 +45,7 @@ paths:
                   active: { $ref: "#/components/schemas/ConfigVersion" }
                   versions: { type: array, items: { $ref: "#/components/schemas/ConfigVersion" } }
                   rego: { type: object, additionalProperties: { type: string } }
+                  switches: { type: array, items: { type: string }, description: Kill switches do bundle }
   /policy/{bundle}/proposals:
     post:
       operationId: proposeConfig
@@ -67,6 +68,29 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ConfigVersion" }
         "422": { description: data.config inválido para a política }
+  /policy/{bundle}/kill-switch:
+    post:
+      operationId: killSwitch
+      summary: Desliga na hora (sem quatro olhos) uma autonomia do bundle (gestor de risco ou supervisor)
+      description: |
+        Fase 6. Grava uma versão ativa (kind=kill_switch) com o switch desligado: med_automatico
+        (autonomia), worker e ferramentas (mcp), med_analista (analista). Religar é uma proposta
+        normal, com quatro olhos. Propostas pendentes ficam velhas e precisam ser refeitas.
+      parameters: [{ $ref: "#/components/parameters/Bundle" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [switch, justification]
+              properties:
+                switch: { type: string, examples: [med_automatico, worker] }
+                justification: { type: string, minLength: 10 }
+      responses:
+        "200": { $ref: "#/components/responses/Decided" }
+        "403": { description: Papel insuficiente }
+        "422": { description: Switch desconhecido ou justificativa curta }
   /policy/proposals/{id}/approve:
     post:
       operationId: approveConfig
@@ -89,7 +113,7 @@ components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
   parameters:
-    Bundle: { name: bundle, in: path, required: true, schema: { type: string, enum: [analista] } }
+    Bundle: { name: bundle, in: path, required: true, schema: { type: string, enum: [analista, mcp, autonomia] } }
     ProposalID: { name: id, in: path, required: true, schema: { type: integer } }
   requestBodies:
     Note:
@@ -124,3 +148,4 @@ components:
         decision_note: { type: [string, "null"] }
         created_at: { type: string, format: date-time }
         decided_at: { type: [string, "null"], format: date-time }
+        kind: { type: string, enum: [change, kill_switch] }

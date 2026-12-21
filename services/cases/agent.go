@@ -182,7 +182,7 @@ type AgentOutput struct {
 
 var (
 	recommendations = []string{"provavel_fraude", "provavel_legitimo", "inconclusivo"}
-	agentClients    = []string{"agente-assistente", "agente-investigador"}
+	agentClients    = []string{"agente-assistente", "agente-investigador", "agente-autonomo"}
 	versionRe       = regexp.MustCompile(`^[A-Za-z0-9._:\-]{1,64}$`)
 )
 
@@ -246,6 +246,11 @@ func (a *API) attachOutput(w http.ResponseWriter, r *http.Request, id string) {
 		actor := o.ActorClient
 		if actorType == "agent_on_behalf_of_human" {
 			actor = o.ActorClient + " (em nome de " + *o.OnBehalfOf + ")"
+		}
+		if o.Kind == "dossier" && slices.Contains(workerClients, o.ActorClient) {
+			if err := finishInvestigation(r.Context(), tx, id, o.AgentVersion, o.OutputID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO case_events (case_id, action, actor, detail) VALUES ($1,'agent_output',$2,$3)`,
 			id, actor, map[string]any{"output_id": o.OutputID, "kind": o.Kind, "status": o.Status, "recommendation": o.Recommendation,

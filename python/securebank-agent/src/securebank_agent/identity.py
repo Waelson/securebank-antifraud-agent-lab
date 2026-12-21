@@ -8,8 +8,10 @@
   agente. A política ``mcp.ferramentas`` cruza os dois: ferramenta liberada para o agente E
   caso dentro do segmento do analista. O claim ``act`` da delegação ainda é preview no
   Keycloak; por isso a interseção é feita na política, não no token.
-* Agente investigador (avaliação e, na fase 6, o worker por evento): client credentials do
-  client ``agente-investigador``, sem humano.
+* Agente investigador (avaliação): client credentials do client ``agente-investigador``.
+* Worker autônomo (fase 6): client credentials do client ``agente-autonomo``, sem humano.
+  Client separado para o kill switch do worker (mcp.ferramentas) não derrubar a avaliação, e
+  para só ele alcançar o mcp-med.
 
 Os segredos dos clients ficam no Vault (secret/agent-worker/keycloak-*), lidos pelo AppRole.
 """

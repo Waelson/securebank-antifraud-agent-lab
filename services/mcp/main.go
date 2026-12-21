@@ -1,9 +1,12 @@
-// Servidores MCP do agente investigador (fase 5: só leitura), um binário para os três:
+// Servidores MCP do agente investigador, um binário para os quatro (fase 5: leitura; fase 6:
+// claim_investigation e propose_med, chamadas só pelo código do worker):
 //
 //	mcp serve   MCP_SERVER=casos        mcp-casos: resumo do caso, histórico, casos ligados e
 //	                                    attach_agent_output (só o código do agente, não o LLM)
 //	            MCP_SERVER=clientes     mcp-clientes: cliente, recebedor, aparelho
 //	            MCP_SERVER=conhecimento mcp-conhecimento: busca na plataforma de conhecimento
+//	            MCP_SERVER=med          mcp-med (fase 6): propose_med, a proposta de MED do worker
+//	                                    autônomo; quem decide é o serviço de execução do MED
 //
 // Transporte Streamable HTTP (sem estado) em /mcp/cases/{case_id}: a sessão nasce presa ao
 // caso investigado, e nenhuma ferramenta recebe case_id do LLM. A cada tools/call:
@@ -23,7 +26,7 @@ import (
 	"github.com/waelson/securebank-antifraud-agent-lab/services/pkg/svcx"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 func main() {
 	svcx.Main("mcp", map[string]svcx.Command{"serve": serve})

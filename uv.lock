@@ -2389,7 +2389,7 @@ wheels = [
 
 [[package]]
 name = "securebank-agent"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "python/securebank-agent" }
 dependencies = [
     { name = "confluent-kafka" },

@@ -1,12 +1,13 @@
-# Ferramentas MCP do agente investigador (fase 5: só leitura).
+# Ferramentas MCP do agente (fase 5: leitura; fase 6: propose_med e o worker autônomo).
 #
 # Avaliada pelo OPA embutido (services/pkg/opax) em cada servidor MCP (mcp-casos,
-# mcp-clientes, mcp-conhecimento) a cada tools/call, com o bundle "mcp" do bundle-server:
-# este Rego (do Git) + data.config (PostgreSQL, quatro olhos). O kill switch das ferramentas
-# é data.config.ferramentas_habilitadas.
+# mcp-clientes, mcp-conhecimento, mcp-med) a cada tools/call, com o bundle "mcp" do
+# bundle-server: este Rego (do Git) + data.config (PostgreSQL, quatro olhos). Dois kill
+# switches: data.config.ferramentas_habilitadas (todas as ferramentas) e
+# clientes.<client>.habilitado (um client só, ex.: o worker autônomo agente-autonomo).
 #
 # input:
-#   server         mcp-casos | mcp-clientes | mcp-conhecimento
+#   server         mcp-casos | mcp-clientes | mcp-conhecimento | mcp-med
 #   tool           nome da ferramenta (ex.: get_case_summary)
 #   actor          {client, actor_type, subject, username, roles[], segments[], tenant} (do token)
 #   case           {status, segment} do caso ao qual a sessão MCP está presa (da API de casos)
@@ -16,7 +17,8 @@
 # Dois modos de identidade:
 #   em_nome_do_analista  token exchange (agente-assistente): vale a interseção entre o que o
 #                        agente pode (allowlist) e o que o analista pode (papel e segmento).
-#   proprio              client credentials (agente-investigador): só a allowlist.
+#   proprio              client credentials (agente-investigador na avaliação, agente-autonomo
+#                        no worker por evento): só a allowlist.
 package mcp.ferramentas
 
 import rego.v1
@@ -46,6 +48,12 @@ deny contains "só o agente usa os servidores MCP (actor_type precisa ser agent)
 deny contains msg if {
 	not clientes[input.actor.client]
 	msg := sprintf("client sem acesso às ferramentas MCP: %v", [input.actor.client])
+}
+
+deny contains msg if {
+	cliente
+	object.get(cliente, "habilitado", true) != true
+	msg := sprintf("client %v desligado (kill switch)", [input.actor.client])
 }
 
 deny contains msg if {

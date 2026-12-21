@@ -50,6 +50,36 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Run" }
         "403": { description: Token recusado ou analista sem acesso ao caso }
+  /agent/worker:
+    get:
+      operationId: agentWorkerStatus
+      summary: Estado e métricas do worker autônomo (fase 6), desde que o processo subiu
+      responses:
+        "200":
+          description: Kill switch, cota e contadores do worker
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean }
+                  running: { type: boolean }
+                  enabled: { type: boolean, description: "false = kill switch do worker (mcp.ferramentas)" }
+                  deny: { type: array, items: { type: string } }
+                  policy_revision: { type: [string, "null"] }
+                  agent_version: { type: string }
+                  quota: { type: object, properties: { per_hour: { type: integer }, remaining: { type: integer } } }
+                  received: { type: integer }
+                  investigated: { type: integer }
+                  proposed: { type: integer }
+                  med_executed: { type: integer }
+                  med_denied: { type: integer }
+                  failed: { type: integer }
+                  dlq: { type: integer }
+                  skipped: { type: object, additionalProperties: { type: integer } }
+                  last_event_at: { type: [string, "null"] }
+                  last_error: { type: [string, "null"] }
+                  last_cases: { type: array, items: { type: object, additionalProperties: true } }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }

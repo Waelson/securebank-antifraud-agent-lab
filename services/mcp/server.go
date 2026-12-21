@@ -43,6 +43,12 @@ type Publisher interface {
 type Cases interface {
 	Context(ctx context.Context, caseID string) (*CaseContext, error)
 	AttachOutput(ctx context.Context, caseID string, body []byte) (json.RawMessage, error)
+	Claim(ctx context.Context, caseID string, body []byte) (json.RawMessage, error)
+}
+
+// MED envia as propostas do agente ao serviço de execução do MED (fase 6).
+type MED interface {
+	Propose(ctx context.Context, body []byte) (json.RawMessage, error)
 }
 
 // Search busca na plataforma de conhecimento.
@@ -58,6 +64,7 @@ type Server struct {
 	Cases    Cases
 	Pseudo   Pseudonymizer
 	Search   Search
+	MED      MED
 	Audit    Publisher
 	MaxBytes int
 	Now      func() time.Time
@@ -89,6 +96,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		return s.newMCP(sess)
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	// Fase 6: o worker consulta aqui, sem caso e sem auditoria, se as ferramentas dele estão
+	// liberadas (kill switch do client em data.config). Quem barra de fato é cada tools/call.
+	mux.Handle("GET /mcp/status", s.Verifier.Middleware()(http.HandlerFunc(s.status)))
 	mux.Handle("/mcp/cases/{case_id}", s.Verifier.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("case_id")
 		if !caseIDRe.MatchString(id) {
@@ -110,6 +120,20 @@ func (s *Server) Handler() http.Handler {
 }
 
 type sessionKey struct{}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	c, _ := auth.FromContext(r.Context())
+	tools := toolsFor(s.Name)
+	d, err := s.Policy.Eval(r.Context(), map[string]any{"server": s.Name, "tool": tools[0].def.Name, "actor": actorInput(c),
+		"case": map[string]any{"status": "open", "segment": ""}, "entities": []string{}, "case_entities": []string{}})
+	deny := d.Deny
+	if deny == nil {
+		deny = []string{}
+	}
+	// Em nome do analista o segmento vazio sempre nega: o status só serve ao modo próprio.
+	httpx.JSON(w, http.StatusOK, map[string]any{"server": s.Name, "client": c.AuthorizedParty, "enabled": err == nil && d.Allow,
+		"deny": deny, "policy_revision": d.Revision})
+}
 
 func (s *Server) newMCP(sess *session) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: s.Name, Version: version}, &mcp.ServerOptions{
@@ -328,6 +352,19 @@ func (c *casesHTTP) AttachOutput(ctx context.Context, caseID string, body []byte
 	return doJSON(ctx, c.hc, http.MethodPost, c.base+"/cases/"+caseID+"/agent-outputs", body)
 }
 
+func (c *casesHTTP) Claim(ctx context.Context, caseID string, body []byte) (json.RawMessage, error) {
+	return doJSON(ctx, c.hc, http.MethodPost, c.base+"/cases/"+caseID+"/investigations", body)
+}
+
+type medHTTP struct {
+	base string
+	hc   *http.Client
+}
+
+func (m *medHTTP) Propose(ctx context.Context, body []byte) (json.RawMessage, error) {
+	return doJSON(ctx, m.hc, http.MethodPost, m.base+"/med/agent-proposals", body)
+}
+
 type ragHTTP struct {
 	base string
 	hc   *http.Client
@@ -374,7 +411,7 @@ func serve(ctx context.Context) error {
 	kind := config.MustString("MCP_SERVER")
 	name := "mcp-" + kind
 	if toolsFor(name) == nil {
-		return fmt.Errorf("MCP_SERVER desconhecido: %s (use casos, clientes ou conhecimento)", kind)
+		return fmt.Errorf("MCP_SERVER desconhecido: %s (use casos, clientes, conhecimento ou med)", kind)
 	}
 	shutdown, err := otelx.Setup(ctx, name, version)
 	if err != nil {
@@ -419,8 +456,11 @@ func serve(ctx context.Context) error {
 		Pseudo:   NewPseudoHTTP(config.String("PSEUDO_URL", "http://pseudonimizador:8080"), svcHTTP),
 		MaxBytes: config.Int("MCP_MAX_RESULT_BYTES", 12_000),
 	}
-	if name == "mcp-conhecimento" {
+	if name == "mcp-conhecimento" || name == "mcp-med" {
 		s.Pseudo = noPseudo{}
+	}
+	if name == "mcp-med" {
+		s.MED = &medHTTP{base: config.String("MED_URL", "http://execucao-med:8080"), hc: svcHTTP}
 	}
 	errc := make(chan error, 2)
 	go func() {

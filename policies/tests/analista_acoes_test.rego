@@ -179,3 +179,36 @@ test_acao_desconhecida if {
 	not acoes.allow with input as {"action": "apagar", "actor": ator("carla.supervisora", "supervisor"), "case": caso}
 		with data.config as config
 }
+
+# --- fase 6: contestação do MED executado pelo agente
+
+caso_agente := object.union(caso, {"status": "decided", "assignee": null, "outcome": "fraud", "med_status": "executed", "decided_by_agent": true, "agent_contested": false})
+
+contesta(a, c) := {"action": "contest_agent_med", "actor": a, "case": c, "justification": "cliente confirmou que conhece o recebedor"}
+
+test_n2_contesta_med_do_agente if {
+	acoes.allow with input as contesta(ator("bruno.n2", "analista_n2"), caso_agente) with data.config as config
+}
+
+test_n1_nao_contesta if {
+	d := acoes.deny with input as contesta(ator("ana.n1", "analista_n1"), caso_agente) with data.config as config
+	"papel sem permissão para contest_agent_med" in d
+}
+
+test_contestar_med_do_analista_nao_vale if {
+	c := object.union(caso_agente, {"decided_by_agent": false})
+	d := acoes.deny with input as contesta(ator("bruno.n2", "analista_n2"), c) with data.config as config
+	"só um MED executado pelo agente pode ser contestado" in d
+}
+
+test_contestar_duas_vezes if {
+	c := object.union(caso_agente, {"agent_contested": true})
+	d := acoes.deny with input as contesta(ator("bruno.n2", "analista_n2"), c) with data.config as config
+	"o MED do agente já foi contestado" in d
+}
+
+test_contestar_sem_justificativa if {
+	p := object.union(contesta(ator("bruno.n2", "analista_n2"), caso_agente), {"justification": "não"})
+	d := acoes.deny with input as p with data.config as config
+	"justificativa obrigatória (mínimo de 15 caracteres)" in d
+}

@@ -1,7 +1,7 @@
 [project]
 name = "securebank-agent"
-version = "0.5.0"
-description = "Agente investigador assistido (fase 5): LangChain + servidores MCP em Go + Langfuse + OpenAI"
+version = "0.6.0"
+description = "Agente investigador assistido (fase 5) e autônomo por evento (fase 6): LangChain + servidores MCP em Go + Langfuse + OpenAI"
 requires-python = ">=3.12"
 dependencies = [
     "securebank-common",

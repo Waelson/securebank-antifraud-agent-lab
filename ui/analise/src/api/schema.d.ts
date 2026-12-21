@@ -127,7 +127,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Fatos do caso para a política (só o client servico-med) */
+        /**
+         * Fatos do caso para a política (só o client servico-med)
+         * @description Fase 6: também evidence (sinais das fontes oficiais: idade da chave, pagadores distintos
+         *     em 24 h, chave marcada no DICT, aparelho novo...) e, com output_id, proposal (o dossiê
+         *     gravado do agente: client, status, recomendação, confiança, tipologia e citações).
+         */
         get: operations["getCaseFacts"];
         put?: never;
         post?: never;
@@ -200,6 +205,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cases/{case_id}/investigations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reserva a investigação autônoma do caso (só mcp-casos, ferramenta claim_investigation)
+         * @description Fase 6. Chave case_id + versão do agente: um case.opened repetido não gera duas
+         *     investigações. Uma reserva "running" parada há mais de 5 min pode ser retomada.
+         */
+        post: operations["claimInvestigation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cases/{case_id}/contest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Contesta o MED executado pelo agente (N2 ou supervisor, política analista.acoes) */
+        post: operations["contestAgentMED"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent-metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Métricas do agente autônomo (investigações, dossiês, MEDs executados, negados e contestados)
+         * @description Fora de /agent: no BFF, /api/agent/* vai para a API do agente.
+         */
+        get: operations["getAgentMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -239,6 +302,23 @@ export interface components {
             med_status?: "executed" | "denied" | "failed" | null;
             med_protocol?: string | null;
             trace_id?: string | null;
+            /** @description Fase 6: decidido pelo MED automático do agente */
+            decided_by_agent?: boolean;
+            /**
+             * @description Resultado da última proposta de MED do agente
+             * @enum {string|null}
+             */
+            agent_med_status?: "executed" | "denied" | "failed" | null;
+            /** @description Motivos da negação (med.autonomia) */
+            agent_med_reasons?: string[] | null;
+            /** @description info de med.autonomia: confiança composta, sinais, limites */
+            agent_med_info?: {
+                [key: string]: unknown;
+            } | null;
+            agent_contested_by?: string | null;
+            /** Format: date-time */
+            agent_contested_at?: string | null;
+            agent_contest_reason?: string | null;
             /** Format: date-time */
             opened_at: string;
             /** Format: date-time */
@@ -479,6 +559,34 @@ export interface components {
             prev_hash?: string;
             hash?: string;
         };
+        AgentMetrics: {
+            hours?: number;
+            /** Format: date-time */
+            since?: string;
+            /** @description por status: running, done */
+            investigations?: {
+                [key: string]: number;
+            };
+            dossiers?: {
+                total?: number;
+                incomplete?: number;
+                by_recommendation?: {
+                    [key: string]: number;
+                };
+                avg_confidence?: number | null;
+            };
+            med?: {
+                executed?: number;
+                denied?: number;
+                failed?: number;
+                contested?: number;
+                contest_rate?: number;
+                top_deny_reasons?: {
+                    reason?: string;
+                    count?: number;
+                }[];
+            };
+        };
     };
     responses: {
         /** @description Caso atualizado */
@@ -512,7 +620,8 @@ export interface operations {
     listCases: {
         parameters: {
             query?: {
-                view?: "queue" | "mine" | "unassigned" | "escalated" | "decided" | "all";
+                /** @description agent = casos em que o agente propôs MED (fase 6), executado ou negado */
+                view?: "queue" | "mine" | "unassigned" | "escalated" | "decided" | "agent" | "all";
                 segment?: "varejo" | "alta_renda" | "pj";
                 decision?: "APPROVED_FLAGGED" | "STEP_UP" | "BLOCKED";
                 limit?: number;
@@ -705,7 +814,9 @@ export interface operations {
     };
     getCaseFacts: {
         parameters: {
-            query?: never;
+            query?: {
+                output_id?: string;
+            };
             header?: never;
             path: {
                 case_id: components["parameters"]["CaseID"];
@@ -725,6 +836,12 @@ export interface operations {
                         facts?: {
                             [key: string]: unknown;
                         };
+                        evidence?: {
+                            [key: string]: unknown;
+                        };
+                        proposal?: {
+                            [key: string]: unknown;
+                        } | null;
                     };
                 };
             };
@@ -822,6 +939,107 @@ export interface operations {
                             [key: string]: string;
                         };
                     };
+                };
+            };
+        };
+    };
+    claimInvestigation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: components["parameters"]["CaseID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    agent_version: string;
+                    /** @enum {string} */
+                    actor_client: "agente-autonomo";
+                };
+            };
+        };
+        responses: {
+            /** @description Já investigado ou em andamento */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        claimed?: false;
+                        /** @enum {string} */
+                        status?: "running" | "done";
+                        /** Format: date-time */
+                        started_at?: string;
+                        reason?: string;
+                    };
+                };
+            };
+            /** @description Reservada */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        claimed?: true;
+                        attempt?: number;
+                    };
+                };
+            };
+            /** @description Caso não encontrado */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    contestAgentMED: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: components["parameters"]["CaseID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    justification: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["Case"];
+            403: components["responses"]["Denied"];
+        };
+    };
+    getAgentMetrics: {
+        parameters: {
+            query?: {
+                hours?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Métricas da janela */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMetrics"];
                 };
             };
         };

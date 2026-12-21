@@ -8,6 +8,7 @@ const views: { id: View; label: string; count?: string }[] = [
   { id: "unassigned", label: "Sem responsável", count: "open" },
   { id: "escalated", label: "Escalados", count: "escalated" },
   { id: "decided", label: "Decididos", count: "decided" },
+  { id: "agent", label: "Agente autônomo" },
   { id: "all", label: "Todos" },
 ];
 
@@ -110,6 +111,16 @@ export function FilaView({ me, onError }: { me: Me; onError: (e: string) => void
                       </span>
                     )}
                     {c.med_status === "executed" && <span className="tag fraud">MED</span>}
+                    {c.decided_by_agent && (
+                      <span className="tag agent" title="MED executado pelo agente, dentro dos limites da política">
+                        agente{c.agent_contested_by ? " · contestado" : ""}
+                      </span>
+                    )}
+                    {!c.decided_by_agent && c.agent_med_status && c.agent_med_status !== "executed" && (
+                      <span className="tag warn" title={(c.agent_med_reasons ?? []).join("; ")}>
+                        agente: MED negado
+                      </span>
+                    )}
                   </td>
                   <td>{c.assignee === me.username ? <b>você</b> : (c.assignee ?? <span className="muted">–</span>)}</td>
                   <td className={late ? "late" : "muted"}>{c.status === "decided" ? "–" : dt(c.sla_due_at)}</td>

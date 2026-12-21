@@ -63,6 +63,7 @@ func (a *API) Register(mux *http.ServeMux, v *auth.Verifier) {
 	// Fatos do caso para o serviço de execução do MED (token de serviço).
 	mux.Handle("GET /cases/{id}/facts", v.Middleware()(a.withCase(a.facts)))
 	a.registerAgent(mux, v)
+	a.registerAutonomy(mux, v)
 }
 
 func (a *API) withCase(h func(w http.ResponseWriter, r *http.Request, id string)) http.Handler {
@@ -135,8 +136,11 @@ func (a *API) list(w http.ResponseWriter, r *http.Request) {
 		order = "c.decided_at DESC"
 	case "all":
 		order = "c.opened_at DESC"
+	case "agent": // fase 6: casos em que o agente autônomo propôs MED (executado ou negado)
+		where = append(where, "c.agent_med_status IS NOT NULL")
+		order = "c.updated_at DESC"
 	default:
-		httpx.Error(w, http.StatusBadRequest, "invalid_request", "view deve ser queue, mine, unassigned, escalated, decided ou all")
+		httpx.Error(w, http.StatusBadRequest, "invalid_request", "view deve ser queue, mine, unassigned, escalated, decided, agent ou all")
 		return
 	}
 	if s := q.Get("segment"); s != "" {
@@ -169,10 +173,7 @@ func (a *API) list(w http.ResponseWriter, r *http.Request) {
 		var seq int64
 		var key *string
 		c := &it.Case
-		if err := rows.Scan(&c.CaseID, &seq, &c.TransferID, &c.CustomerID, &c.Segment, &c.AmountCents, &c.Decision,
-			&c.FinalStatus, &c.Score, &c.ModelVersion, &c.FraudPolicyVersion, &c.Priority, &c.Status, &c.Assignee,
-			&c.Outcome, &c.Typology, &c.Justification, &c.DecidedBy, &c.DecidedAt, &c.PolicyRevision, &c.MEDStatus,
-			&c.MEDProtocol, &c.TraceID, &c.OpenedAt, &c.SLADueAt, &c.UpdatedAt, &key); err != nil {
+		if err := rows.Scan(append(caseFields(c, &seq), &key)...); err != nil {
 			internal(w, err)
 			return
 		}
@@ -223,12 +224,13 @@ func (a *API) detail(w http.ResponseWriter, r *http.Request, id string) {
 func (a *API) allowedActions(ctx context.Context, actor Actor, c *Case) map[string]opax.Decision {
 	probe := "justificativa suficientemente longa para a checagem prévia"
 	asks := map[string]map[string]any{
-		"assign":         {"action": "assign"},
-		"decide_legit":   {"action": "decide", "outcome": "legitimate", "justification": probe},
-		"decide_fraud":   {"action": "decide", "outcome": "fraud", "justification": probe},
-		"escalate":       {"action": "escalate", "justification": probe},
-		"request_med":    {"action": "request_med", "justification": probe},
-		"reassign_other": {"action": "reassign", "target_assignee": "outra.pessoa", "justification": probe},
+		"assign":            {"action": "assign"},
+		"decide_legit":      {"action": "decide", "outcome": "legitimate", "justification": probe},
+		"decide_fraud":      {"action": "decide", "outcome": "fraud", "justification": probe},
+		"escalate":          {"action": "escalate", "justification": probe},
+		"request_med":       {"action": "request_med", "justification": probe},
+		"reassign_other":    {"action": "reassign", "target_assignee": "outra.pessoa", "justification": probe},
+		"contest_agent_med": {"action": "contest_agent_med", "justification": probe},
 	}
 	out := map[string]opax.Decision{}
 	for name, extra := range asks {
@@ -254,7 +256,30 @@ func (a *API) facts(w http.ResponseWriter, r *http.Request, id string) {
 		internal(w, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"case": c, "facts": c.Facts()})
+	// Fase 6: os sinais oficiais e, numa proposta do agente, o dossiê gravado que a sustenta.
+	ev, err := Evidence(r.Context(), a.DB, c)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	out := map[string]any{"case": c, "facts": c.Facts(), "evidence": ev}
+	if oid := r.URL.Query().Get("output_id"); oid != "" {
+		if !uuidRe.MatchString(oid) {
+			httpx.Error(w, http.StatusBadRequest, "invalid_request", "output_id deve ser um UUID")
+			return
+		}
+		p, err := Proposal(r.Context(), a.DB, id, oid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpx.Error(w, http.StatusNotFound, "not_found", "dossiê não encontrado neste caso")
+			return
+		}
+		if err != nil {
+			httpx.Error(w, http.StatusUnprocessableEntity, "invalid_request", err.Error())
+			return
+		}
+		out["proposal"] = p
+	}
+	httpx.JSON(w, http.StatusOK, out)
 }
 
 // audit busca a trilha do caso na auditoria central com o token do próprio analista

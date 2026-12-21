@@ -24,7 +24,9 @@ export type PolicyView = {
   active: ConfigVersion;
   versions: ConfigVersion[];
   rego: Record<string, string>;
+  switches?: string[];
 };
+export type Bundle = "analista" | "autonomia" | "mcp";
 // Agente assistido (fase 5): saídas anexadas ao caso e chamadas à API do agente (/api/agent).
 export type AgentFinding = { texto: string; citacoes: string[] };
 export type Dossier = {
@@ -65,7 +67,56 @@ export type AgentRun = {
   output?: { output_id: string } | null;
   attach_error?: string;
 };
-export type View = "queue" | "mine" | "unassigned" | "escalated" | "decided" | "all";
+export type View = "queue" | "mine" | "unassigned" | "escalated" | "decided" | "agent" | "all";
+// Fase 6: agente autônomo (métricas da API de casos, estado do worker e uso do limite diário).
+export type AgentMetrics = S["AgentMetrics"];
+export type AutonomyInfo = {
+  confianca_composta?: number;
+  confianca_agente?: number;
+  evidencia?: number;
+  sinais?: string[];
+  limite_valor_centavos?: number | null;
+  limite_diario?: number | null;
+  uso_diario?: number | null;
+};
+export type WorkerStatus = {
+  configured: boolean;
+  running: boolean;
+  enabled: boolean;
+  deny?: string[];
+  policy_revision?: string | null;
+  agent_version?: string;
+  quota?: { per_hour: number; remaining: number };
+  received?: number;
+  investigated?: number;
+  proposed?: number;
+  med_executed?: number;
+  med_denied?: number;
+  failed?: number;
+  dlq?: number;
+  skipped?: Record<string, number>;
+  last_event_at?: string | null;
+  last_error?: string | null;
+  last_cases?: {
+    case_id: string;
+    case_number?: string;
+    at: string;
+    outcome: string;
+    reason?: string;
+    recommendation?: string;
+    confidence?: number;
+    med?: { status: string; motivos?: string[]; protocolo?: string | null; reason?: string } | null;
+  }[];
+};
+export type MEDUsage = {
+  date: string;
+  used: number;
+  limit: number | null;
+  enabled: boolean;
+  policy_revision: string;
+  error?: string;
+  last_24h: { executed: number; denied: number };
+};
 export type CaseList = { items: CaseListItem[]; counts: Record<string, number>; limit: number; offset: number };
 export type Me = {
   username: string;
@@ -139,6 +190,16 @@ export const api = {
     call<{ version: ConfigVersion; revision: string }>("POST", `/api/policy/proposals/${id}/approve`, { note }),
   reject: (id: number, note: string) =>
     call<{ version: ConfigVersion; revision: string }>("POST", `/api/policy/proposals/${id}/reject`, { note }),
+  // fase 6
+  killSwitch: (bundle: Bundle, sw: string, justification: string) =>
+    call<{ version: ConfigVersion; revision: string; switch: string }>("POST", `/api/policy/${bundle}/kill-switch`, {
+      switch: sw,
+      justification,
+    }),
+  contest: (id: string, justification: string) => call<Case>("POST", `/api/cases/${id}/contest`, { justification }),
+  agentMetrics: (hours = 24) => call<AgentMetrics>("GET", `/api/agent-metrics?hours=${hours}`),
+  workerStatus: () => call<WorkerStatus>("GET", `/api/agent/worker`),
+  medUsage: () => call<MEDUsage>("GET", `/api/med/agent-usage`),
 };
 
 // stepUpURL volta para a mesma tela depois do novo login com MFA.
@@ -173,6 +234,13 @@ export const typologyLabel: Record<Typology, string> = {
   account_takeover: "Account takeover",
   falso_parente: "Falso parente",
   outra: "Outra",
+};
+
+export const switchLabel: Record<string, string> = {
+  med_analista: "MED pelo analista",
+  med_automatico: "MED automático do agente",
+  worker: "Worker autônomo (investigação por evento)",
+  ferramentas: "Todas as ferramentas MCP do agente",
 };
 
 export const roleLabel: Record<string, string> = {

@@ -71,6 +71,14 @@
             },
             "after": {
               "type": "object"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "change",
+                "kill_switch"
+              ],
+              "description": "change = proposta com quatro olhos; kill_switch = desligamento imediato (gestor de risco ou supervisor), sem segundo aprovador."
             }
           }
         }

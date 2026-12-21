@@ -40,6 +40,10 @@ type Service struct {
 	CoreURL  string
 	SPIURL   string
 	Now      func() time.Time
+	// Fase 6: caminho do agente.
+	Autonomy        *opax.Engine // med.autonomia
+	Counter         Counter      // limite diário (Redis)
+	ProposalClients []string     // quem envia propostas do agente (mcp-med)
 }
 
 // Result é a resposta do POST /med/requests.
@@ -55,11 +59,18 @@ type Result struct {
 	PolicyRevision string   `json:"policy_revision"`
 	Error          *string  `json:"error"`
 	Replayed       bool     `json:"replayed"`
+	// Fase 6: proposta do agente.
+	Proposer string         `json:"proposer,omitempty"`
+	Autonomy map[string]any `json:"autonomy,omitempty"`
 }
 
 func (s *Service) Register(mux *http.ServeMux, v *auth.Verifier) {
 	mux.Handle("POST /med/requests", v.Middleware("analista_n2", "supervisor")(http.HandlerFunc(s.request)))
 	mux.Handle("GET /med/requests", v.Middleware("analista_n1", "analista_n2", "supervisor", "auditor")(http.HandlerFunc(s.list)))
+	if s.Autonomy != nil {
+		mux.Handle("POST /med/agent-proposals", v.Middleware()(http.HandlerFunc(s.agentProposal)))
+		mux.Handle("GET /med/agent-usage", v.Middleware("analista_n1", "analista_n2", "supervisor", "gestor_risco", "auditor")(http.HandlerFunc(s.agentUsage)))
+	}
 }
 
 // actor é o "quem" do input do OPA, sempre do token validado (igual à API de casos).
@@ -235,35 +246,75 @@ func (s *Service) callSPI(ctx context.Context, e2e string, amount int64, caseID 
 	return out.Protocol, nil
 }
 
+// recordMeta diz quem propôs o MED: o analista (fase 3) ou o agente (fase 6).
+type recordMeta struct {
+	proposer  string         // analyst ou agent
+	by        string         // requested_by na tabela (usuário ou client)
+	person    map[string]any // requested_by no evento
+	actor     *kafkax.Actor  // ator do envelope (human ou agent)
+	info      map[string]any // med.autonomia: confiança composta, sinais e limites
+	outputID  *string        // dossiê que sustentou a proposta do agente
+	typology  *string
+	agentTypo *string // tipologia como o agente escreveu (fica no input)
+}
+
+func analystMeta(who actor, typology *string) recordMeta {
+	return recordMeta{proposer: "analyst", by: who.ID, person: who.person(), actor: &kafkax.Actor{Type: "human", ID: who.ID},
+		typology: typology}
+}
+
 func (s *Service) record(ctx context.Context, res *Result, who actor, input map[string]any, d opax.Decision, justification string, typology *string) error {
-	deny := d.Deny
+	return s.recordAs(ctx, res, analystMeta(who, typology), input, d, justification)
+}
+
+func (s *Service) recordAs(ctx context.Context, res *Result, m recordMeta, input map[string]any, d opax.Decision, justification string) error {
+	deny := res.Deny
 	if deny == nil {
 		deny = []string{}
 	}
+	var info any
+	if m.info != nil {
+		info = m.info
+	}
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO med_requests (med_request_id, case_id, transfer_id, e2e_id, amount_cents, proposer,
-			requested_by, status, protocol, error, policy_revision, deny, input, justification)
-			VALUES ($1,$2,$3,$4,$5,'analyst',$6,$7,$8,$9,$10,$11,$12,$13)`,
-			res.MEDRequestID, res.CaseID, res.TransferID, res.E2EID, res.AmountCents, who.ID, res.Status, res.Protocol, res.Error,
-			d.Revision, deny, input, justification); err != nil {
+			requested_by, status, protocol, error, policy_revision, deny, input, justification, output_id, policy_info)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+			res.MEDRequestID, res.CaseID, res.TransferID, res.E2EID, res.AmountCents, m.proposer, m.by, res.Status, res.Protocol,
+			res.Error, d.Revision, deny, input, justification, m.outputID, info); err != nil {
 			return err
 		}
 		var just *string
 		if strings.TrimSpace(justification) != "" {
-			just = &justification
+			j := strings.TrimSpace(justification)
+			if len(j) > 2000 {
+				j = j[:2000]
+			}
+			just = &j
 		}
-		env, err := kafkax.NewEnvelope(ctx, "med.requested", "1.0", serviceName, map[string]any{
+		var segment any
+		if c, ok := input["case"].(map[string]any); ok {
+			segment = c["segment"]
+		}
+		data := map[string]any{
 			"med_request_id": res.MEDRequestID, "case_id": res.CaseID, "transfer_id": res.TransferID, "e2e_id": res.E2EID,
-			"amount_cents": res.AmountCents, "segment": input["case"].(map[string]any)["segment"], "proposer": "analyst",
+			"amount_cents": res.AmountCents, "segment": segment, "proposer": m.proposer,
 			"status": res.Status, "protocol": res.Protocol, "error": res.Error,
-			"policy":         map[string]any{"package": d.Package, "revision": d.Revision, "allow": d.Allow, "deny": deny},
+			"policy":         map[string]any{"package": d.Package, "revision": d.Revision, "allow": d.Allow && len(deny) == 0, "deny": deny},
 			"policy_version": d.Revision, "evaluated_by": serviceName, "input": input, "justification": just,
-			"typology": typology, "requested_by": who.person(),
-		})
+			"typology": m.typology, "requested_by": m.person,
+		}
+		if m.info != nil {
+			data["autonomy"] = m.info
+		}
+		if m.outputID != nil {
+			data["output_id"] = *m.outputID
+		}
+		env, err := kafkax.NewEnvelope(ctx, "med.requested", "1.0", serviceName, data)
 		if err != nil {
 			return err
 		}
-		env.Actor = &kafkax.Actor{Type: "human", ID: who.ID}
+		env.Actor = m.actor
 		return outbox.Write(ctx, tx, "med.requested", res.CaseID, env)
 	})
 }

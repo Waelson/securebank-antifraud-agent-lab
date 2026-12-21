@@ -30,8 +30,12 @@ from opentelemetry.propagate import inject
 
 from . import pii
 
-# Chamada pelo código depois da validação; o LLM nunca recebe esta ferramenta.
+# Chamadas pelo código depois das validações; o LLM nunca recebe estas ferramentas
+# (espelho de CodeOnlyTools em services/mcp/tools.go).
 ATTACH_TOOL = "attach_agent_output"
+CLAIM_TOOL = "claim_investigation"
+PROPOSE_TOOL = "propose_med"
+CODE_ONLY = frozenset({ATTACH_TOOL, CLAIM_TOOL, PROPOSE_TOOL})
 DENIED_PREFIX = "negado pela política"
 
 
@@ -265,8 +269,46 @@ async def open_toolbox(
         tools: list[BaseTool] = []
         for name, sess in sessions.items():
             listed = (await sess.list_tools()).tools
-            allowed = set(check_tools(name, listed, allow)) - {ATTACH_TOOL}
+            allowed = set(check_tools(name, listed, allow)) - CODE_ONLY
             for t in await load_mcp_tools(sess, server_name=name, tool_interceptors=[recorder]):
                 if t.name in allowed:
                     tools.append(t)
         yield ToolBox(tools=tools, recorder=recorder, casos=sessions["mcp-casos"], preflight=pre)
+
+
+class CodeToolError(RuntimeError):
+    """Ferramenta de código recusada (pela política ou pelo serviço por trás)."""
+
+    def __init__(self, message: str, denied: bool):
+        super().__init__(message)
+        self.denied = denied
+
+
+async def call_code_tool(
+    server: str,
+    url: str,
+    case_id: str,
+    token: str,
+    tool: str,
+    args: dict[str, Any],
+    allow: dict[str, dict[str, str]],
+    agent_version: str,
+    prompt_version: str,
+) -> dict[str, Any]:
+    """Chama uma ferramenta de código (claim_investigation, propose_med) numa sessão presa ao caso.
+
+    A definição passa pela mesma allowlist com hash das ferramentas do LLM: uma propose_med
+    alterada no servidor não é chamada.
+    """
+    if tool not in CODE_ONLY:
+        raise ValueError(f"{tool} não é ferramenta de código")
+    client = _client(case_id, {server: url}, _headers(token, agent_version, prompt_version))
+    async with client.session(server) as sess:
+        listed = (await sess.list_tools()).tools
+        if tool not in check_tools(server, listed, allow):
+            raise AllowlistError(f"{server}/{tool} fora da allowlist")
+        res = await sess.call_tool(tool, args)
+    text = _text(res)
+    if res.isError:
+        raise CodeToolError(f"{tool}: {text[:300]}", denied=DENIED_PREFIX in text)
+    return json.loads(text).get("dados") or {}

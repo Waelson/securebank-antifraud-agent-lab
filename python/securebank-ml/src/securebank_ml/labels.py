@@ -9,7 +9,8 @@ Lê do Kafka, desde o começo:
 
 Cada transferência vira uma linha no formato do dataset do simulador (o mesmo que
 ``securebank-ml train --dataset`` lê). O rótulo vem do analista quando houve caso decidido
-e, nas demais, do cenário do simulador (``label: fraud|legit`` nos YAML). ``label_source``
+e, nas demais, do cenário do simulador (``label: fraud|legit`` nos YAML). Decisões do agente
+autônomo (fase 6, ator ``agent``) não viram rótulo. ``label_source``
 diz de onde veio; o relatório mostra quanto o analista concordou com o cenário.
 
 Eventos 1.0 (antes da fase 3, sem ``destination``) ficam de fora: não dá para refazer as
@@ -149,6 +150,10 @@ def read_kafka(
                 continue
             d = env.get("data") or {}
             if topic == "case.decided":
+                # Fase 6: só a decisão de uma pessoa vira rótulo. O MED automático do agente
+                # não entra (o modelo não aprende com o próprio agente).
+                if (env.get("actor") or {}).get("type", "human") != "human":
+                    continue
                 decided[d.get("transfer_id")] = d
             else:
                 requested.append(d)

@@ -36,3 +36,27 @@ class Settings:
     timeout_s: float = field(default_factory=lambda: float(os.environ.get("AGENT_TIMEOUT_S", "120")))
     langfuse_url: str = field(default_factory=lambda: os.environ.get("LANGFUSE_URL", ""))
     vault_prefix: str = field(default_factory=lambda: os.environ.get("VAULT_PREFIX", "agent-worker"))
+    # Fase 6: o servidor mcp-med só é aberto pelo código do worker (propose_med), nunca vai ao LLM.
+    med_url: str = field(default_factory=lambda: os.environ.get("MCP_MED_URL", "http://mcp-med:8080"))
+
+
+@dataclass(frozen=True)
+class WorkerSettings:
+    """Worker por evento (case.opened). Os limites começam baixos de propósito."""
+
+    enabled: bool = field(default_factory=lambda: os.environ.get("AGENT_WORKER", "0") == "1")
+    brokers: str = field(default_factory=lambda: os.environ.get("KAFKA_BROKERS", "kafka:9092"))
+    group: str = field(default_factory=lambda: os.environ.get("AGENT_WORKER_GROUP", "agente-worker"))
+    topic: str = "case.opened"
+    dlq_topic: str = "dlq.agente"
+    # Evento mais velho que isso (fila parada, replay) não vira investigação autônoma.
+    max_age_s: float = field(default_factory=lambda: float(os.environ.get("AGENT_WORKER_MAX_AGE_S", "600")))
+    max_per_hour: int = field(default_factory=lambda: int(os.environ.get("AGENT_WORKER_MAX_PER_HOUR", "120")))
+    # Orçamento de uma investigação inteira (dossiê + proposta), como no plano: 2 min.
+    timeout_s: float = field(default_factory=lambda: float(os.environ.get("AGENT_WORKER_TIMEOUT_S", "120")))
+    retries: int = field(default_factory=lambda: int(os.environ.get("AGENT_WORKER_RETRIES", "3")))
+    backoff_s: float = field(default_factory=lambda: float(os.environ.get("AGENT_WORKER_BACKOFF_S", "2")))
+    # Transferência ainda não liquidada no SPI: a proposta espera e tenta de novo.
+    settle_retries: int = field(default_factory=lambda: int(os.environ.get("AGENT_WORKER_SETTLE_RETRIES", "4")))
+    settle_wait_s: float = field(default_factory=lambda: float(os.environ.get("AGENT_WORKER_SETTLE_WAIT_S", "5")))
+    status_ttl_s: float = field(default_factory=lambda: float(os.environ.get("AGENT_WORKER_STATUS_TTL_S", "5")))

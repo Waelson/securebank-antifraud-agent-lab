@@ -7,6 +7,9 @@ info:
     do analista (N2 ou supervisor): busca os fatos do caso na API de casos e a liquidação no core,
     reavalia a política analista.acoes no OPA embutido e, se permitido, pede a devolução ao SPI.
     Todo pedido (executado, negado ou com falha) vira med.requested. Token com aud=api-med.
+    Fase 6: o caminho do agente (POST /med/agent-proposals, só o mcp-med). Os fatos vêm das fontes
+    oficiais (caso, sinais e o dossiê gravado na API de casos; liquidação no core), a decisão é da
+    política med.autonomia e o limite diário é um INCR atômico no Redis.
 servers:
   - url: http://execucao-med:8080
 security:
@@ -51,6 +54,56 @@ paths:
                 type: object
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/MEDRequest" } }
+  /med/agent-proposals:
+    post:
+      operationId: proposeAgentMED
+      summary: Proposta de MED do agente autônomo (só o client mcp-med, ferramenta propose_med)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [case_id, output_id, actor]
+              properties:
+                case_id: { type: string, format: uuid }
+                output_id: { type: string, format: uuid, description: Dossiê do agente já anexado ao caso }
+                justification: { type: string }
+                actor:
+                  type: object
+                  required: [client]
+                  properties:
+                    client: { type: string }
+                    actor_type: { type: string }
+                    agent_version: { type: string }
+                    prompt_version: { type: [string, "null"] }
+      responses:
+        "200":
+          description: Executado, negado (com motivos; o caso fica com o analista) ou repetido
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MEDRequest" }
+        "403": { description: Client que não é o mcp-med }
+        "502": { description: Casos, core ou SPI indisponíveis }
+  /med/agent-usage:
+    get:
+      operationId: getAgentMEDUsage
+      summary: Uso do limite diário de MEDs automáticos e estado do kill switch
+      responses:
+        "200":
+          description: Uso no dia (fuso America/Sao_Paulo)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date: { type: string, format: date }
+                  used: { type: integer }
+                  limit: { type: [integer, "null"] }
+                  enabled: { type: boolean }
+                  policy_revision: { type: string }
+                  error: { type: string }
+                  last_24h: { type: object, properties: { executed: { type: integer }, denied: { type: integer } } }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -70,3 +123,5 @@ components:
         policy_revision: { type: string }
         error: { type: [string, "null"] }
         replayed: { type: boolean }
+        proposer: { type: string, enum: [analyst, agent] }
+        autonomy: { type: object, additionalProperties: true, description: "info de med.autonomia (proposta do agente)" }

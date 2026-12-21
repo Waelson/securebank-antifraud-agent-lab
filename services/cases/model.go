@@ -35,23 +35,38 @@ type Case struct {
 	MEDStatus          *string    `json:"med_status"`
 	MEDProtocol        *string    `json:"med_protocol"`
 	TraceID            *string    `json:"trace_id"`
-	OpenedAt           time.Time  `json:"opened_at"`
-	SLADueAt           time.Time  `json:"sla_due_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	// Fase 6: agente autônomo.
+	DecidedByAgent     bool            `json:"decided_by_agent"`
+	AgentMEDStatus     *string         `json:"agent_med_status"`
+	AgentMEDReasons    json.RawMessage `json:"agent_med_reasons"`
+	AgentMEDInfo       json.RawMessage `json:"agent_med_info"`
+	AgentContestedBy   *string         `json:"agent_contested_by"`
+	AgentContestedAt   *time.Time      `json:"agent_contested_at"`
+	AgentContestReason *string         `json:"agent_contest_reason"`
+	OpenedAt           time.Time       `json:"opened_at"`
+	SLADueAt           time.Time       `json:"sla_due_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
 }
 
 const caseCols = `case_id::text, case_seq, transfer_id::text, customer_id::text, segment, amount_cents, decision,
 	final_status, score, model_version, fraud_policy_version, priority, status, assignee, outcome, typology,
-	justification, decided_by, decided_at, policy_revision, med_status, med_protocol, trace_id, opened_at, sla_due_at,
-	updated_at`
+	justification, decided_by, decided_at, policy_revision, med_status, med_protocol, trace_id, decided_by_agent,
+	agent_med_status, agent_med_reasons, agent_med_info, agent_contested_by, agent_contested_at, agent_contest_reason,
+	opened_at, sla_due_at, updated_at`
+
+// caseFields são os destinos do Scan, na ordem de caseCols.
+func caseFields(c *Case, seq *int64) []any {
+	return []any{&c.CaseID, seq, &c.TransferID, &c.CustomerID, &c.Segment, &c.AmountCents, &c.Decision,
+		&c.FinalStatus, &c.Score, &c.ModelVersion, &c.FraudPolicyVersion, &c.Priority, &c.Status, &c.Assignee,
+		&c.Outcome, &c.Typology, &c.Justification, &c.DecidedBy, &c.DecidedAt, &c.PolicyRevision, &c.MEDStatus,
+		&c.MEDProtocol, &c.TraceID, &c.DecidedByAgent, &c.AgentMEDStatus, &c.AgentMEDReasons, &c.AgentMEDInfo,
+		&c.AgentContestedBy, &c.AgentContestedAt, &c.AgentContestReason, &c.OpenedAt, &c.SLADueAt, &c.UpdatedAt}
+}
 
 func scanCase(row pgx.Row) (*Case, error) {
 	var c Case
 	var seq int64
-	err := row.Scan(&c.CaseID, &seq, &c.TransferID, &c.CustomerID, &c.Segment, &c.AmountCents, &c.Decision,
-		&c.FinalStatus, &c.Score, &c.ModelVersion, &c.FraudPolicyVersion, &c.Priority, &c.Status, &c.Assignee,
-		&c.Outcome, &c.Typology, &c.Justification, &c.DecidedBy, &c.DecidedAt, &c.PolicyRevision, &c.MEDStatus,
-		&c.MEDProtocol, &c.TraceID, &c.OpenedAt, &c.SLADueAt, &c.UpdatedAt)
+	err := row.Scan(caseFields(&c, &seq)...)
 	c.CaseNumber = caseNumber(seq)
 	return &c, err
 }
@@ -106,6 +121,9 @@ func (c *Case) Facts() map[string]any {
 		// a liquidação de verdade no core (settlement_status e e2e_id) antes de executar.
 		"settled":    c.FinalStatus == "COMPLETED",
 		"med_status": c.MEDStatus,
+		// Fase 6: contestação do MED executado pelo agente.
+		"decided_by_agent": c.DecidedByAgent,
+		"agent_contested":  c.AgentContestedBy != nil,
 	}
 }
 

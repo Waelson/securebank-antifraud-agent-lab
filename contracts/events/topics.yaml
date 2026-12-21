@@ -73,3 +73,7 @@ topics:
     partitions: 1
     schema: null
     note: eventos que a auditoria não conseguiu validar ou gravar (com o erro nos headers)
+  - name: dlq.agente
+    partitions: 1
+    schema: null
+    note: case.opened que o worker do agente não conseguiu investigar depois das retentativas (evento original e o erro)

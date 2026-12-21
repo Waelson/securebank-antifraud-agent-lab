@@ -39,7 +39,8 @@
                 "assigned",
                 "reassigned",
                 "escalated",
-                "action_denied"
+                "action_denied",
+                "agent_med_contested"
               ]
             },
             "requested_action": {
@@ -53,6 +54,7 @@
                 "decide",
                 "escalate",
                 "request_med",
+                "contest_agent_med",
                 null
               ],
               "description": "Em action_denied, a ação que foi pedida."
